@@ -1,0 +1,69 @@
+# Engine 5 — Events & Experience
+# Mints event_id (EVT-###). Captures convert into ideas/deals (the
+# event-to-pipeline chain) and can reference ecosystem members met on site.
+engine: "5-events-experience"
+workbook: "Events_Experience.xlsx"
+output_dir: "pilots/engine5-events"
+sharepoint_path: null
+
+tables:
+  - internal_name: events
+    sheet_name: Events
+    description: "Country-wide events calendar — MINTS event_id; joins partners, assets, verticals."
+    pk_column: event_id
+    pk_strategy: natural
+    columns:
+      - {name: event_id,          source_header: "Event ID",       sql_type: TEXT,    nullable: false, key: event_id}
+      - {name: event_name,        source_header: "Event",          sql_type: TEXT,    nullable: false}
+      - {name: event_type,        source_header: "Type",           sql_type: TEXT,    nullable: false, taxonomy: event_type}
+      - {name: start_date,        source_header: "Start",          sql_type: DATE,    nullable: false}
+      - {name: end_date,          source_header: "End",            sql_type: DATE,    nullable: true}
+      - {name: location,          source_header: "Location",       sql_type: TEXT,    nullable: true}
+      - {name: owner_se_email,    source_header: "SE Owner",       sql_type: TEXT,    nullable: false, key: person_email}
+      - {name: partner_led,       source_header: "Partner Led",    sql_type: BOOLEAN, nullable: false}
+      - {name: partner_id,        source_header: "Partner ID",     sql_type: TEXT,    nullable: true,  key: partner_id}
+      - {name: featured_asset_ids, source_header: "Featured Assets", sql_type: TEXT,  nullable: true,  key: asset_id, multi_value: true}
+      - {name: target_verticals,  source_header: "Target Verticals", sql_type: TEXT,  nullable: true,  taxonomy: vertical, multi_value: true}
+      - {name: status,            source_header: "Status",         sql_type: TEXT,    nullable: false, taxonomy: event_status}
+
+  - internal_name: event_captures
+    sheet_name: Event_Captures
+    description: "Booth/floor captures — the event → follow-up → idea/deal pipeline, plus members met."
+    pk_column: capture_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: capture_id,        source_header: "Capture ID",     sql_type: BIGINT, nullable: false}
+      - {name: event_id,          source_header: "Event ID",       sql_type: TEXT,   nullable: false, key: event_id}
+      - {name: captured_date,     source_header: "Captured",       sql_type: DATE,   nullable: false}
+      - {name: contact_name,      source_header: "Contact",        sql_type: TEXT,   nullable: false}
+      - {name: contact_org,       source_header: "Organisation",   sql_type: TEXT,   nullable: true}
+      - {name: sav_id,            source_header: "SAV ID",         sql_type: TEXT,   nullable: true,  key: sav_id}
+      - {name: account_name,      source_header: "Account Name",   sql_type: TEXT,   nullable: true}
+      - {name: interest_summary,  source_header: "Interest",       sql_type: TEXT,   nullable: false}
+      - {name: owning_se_email,   source_header: "Owning SE",      sql_type: TEXT,   nullable: false, key: person_email}
+      - {name: follow_up_status,  source_header: "Follow-up",      sql_type: TEXT,   nullable: false, taxonomy: capture_status}
+      - {name: converted_idea_id, source_header: "Converted Idea", sql_type: BIGINT, nullable: true,  ref: funnel_creation.idea_id}
+      - {name: converted_deal_id, source_header: "Converted Deal", sql_type: TEXT,   nullable: true,  key: deal_id}
+      - {name: member_id,         source_header: "Member ID",      sql_type: TEXT,   nullable: true,  key: member_id}
+      - {name: next_step,         source_header: "Next Step",      sql_type: TEXT,   nullable: true}
+      - {name: next_step_due,     source_header: "Next Step Due",  sql_type: DATE,   nullable: true}
+
+  - internal_name: event_invites
+    sheet_name: Event_Invites
+    description: "The invite segmentation model — who was invited with what intent, whether they came, and the capture they became."
+    pk_column: invite_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: invite_id,         source_header: "Invite ID",      sql_type: BIGINT, nullable: false}
+      - {name: event_id,          source_header: "Event ID",       sql_type: TEXT,   nullable: false, key: event_id}
+      - {name: contact_name,      source_header: "Contact",        sql_type: TEXT,   nullable: false}
+      - {name: contact_org,       source_header: "Organisation",   sql_type: TEXT,   nullable: true}
+      - {name: contact_role,      source_header: "Role",           sql_type: TEXT,   nullable: true}
+      - {name: sav_id,            source_header: "SAV ID",         sql_type: TEXT,   nullable: true,  key: sav_id}
+      - {name: account_name,      source_header: "Account Name",   sql_type: TEXT,   nullable: true}
+      - {name: segment,           source_header: "Segment",        sql_type: TEXT,   nullable: false, taxonomy: invite_segment}
+      - {name: intent,            source_header: "Intent",         sql_type: TEXT,   nullable: false, taxonomy: invite_intent}
+      - {name: relevance_note,    source_header: "Relevance",      sql_type: TEXT,   nullable: true}
+      - {name: invited_by_email,  source_header: "Invited By",     sql_type: TEXT,   nullable: false, key: person_email}
+      - {name: rsvp_status,       source_header: "RSVP",           sql_type: TEXT,   nullable: false, taxonomy: rsvp_status}
+      - {name: capture_id,        source_header: "Capture ID",     sql_type: BIGINT, nullable: true,  ref: event_captures.capture_id}

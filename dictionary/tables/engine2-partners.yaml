@@ -1,0 +1,83 @@
+# Engine 2 — Partner Acceleration Loop
+# Mints partner_id (PTR-###). Joins: deals/ideas (motions), TAC cases
+# (feedback.related_case_id), and bridges Engine 1/3's partner NAMES via
+# partners.partner_name (their live tables predate the id).
+engine: "2-partner-acceleration"
+workbook: "Partner_Acceleration.xlsx"
+output_dir: "pilots/engine2-partners"
+sharepoint_path: null
+
+tables:
+  - internal_name: partners
+    sheet_name: Partners
+    description: "Partner registry — MINTS partner_id; partner_name is the join bridge to funnel/tac partner columns."
+    pk_column: partner_id
+    pk_strategy: natural
+    columns:
+      - {name: partner_id,        source_header: "Partner ID",     sql_type: TEXT,    nullable: false, key: partner_id}
+      - {name: partner_name,      source_header: "Partner Name",   sql_type: TEXT,    nullable: false}
+      - {name: tier,              source_header: "Tier",           sql_type: TEXT,    nullable: false, taxonomy: partner_tier}
+      - {name: focus_be_tags,     source_header: "Focus BE Tags",  sql_type: TEXT,    nullable: true,  taxonomy: be_tag, multi_value: true}
+      - {name: coverage_verticals, source_header: "Coverage Verticals", sql_type: TEXT, nullable: true, taxonomy: vertical, multi_value: true}
+      - {name: pam_email,         source_header: "PAM",            sql_type: TEXT,    nullable: true,  key: person_email}
+      - {name: active,            source_header: "Active",         sql_type: BOOLEAN, nullable: false}
+      - {name: notes,             source_header: "Notes",          sql_type: TEXT,    nullable: true}
+
+  - internal_name: partner_motions
+    sheet_name: Partner_Motions
+    description: "Sessions/demos/workshops/PoVs a partner executed — joined to deals, ideas, and assets."
+    pk_column: motion_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: motion_id,         source_header: "Motion ID",      sql_type: BIGINT, nullable: false}
+      - {name: motion_date,       source_header: "Date",           sql_type: DATE,   nullable: false}
+      - {name: partner_id,        source_header: "Partner ID",     sql_type: TEXT,   nullable: false, key: partner_id}
+      - {name: motion_type,       source_header: "Motion Type",    sql_type: TEXT,   nullable: false, taxonomy: partner_motion_type}
+      - {name: sav_id,            source_header: "SAV ID",         sql_type: TEXT,   nullable: true,  key: sav_id}
+      - {name: account_name,      source_header: "Account Name",   sql_type: TEXT,   nullable: true}
+      - {name: deal_id,           source_header: "Deal ID",        sql_type: TEXT,   nullable: true,  key: deal_id}
+      - {name: idea_id,           source_header: "Idea ID",        sql_type: BIGINT, nullable: true,  ref: funnel_creation.idea_id}
+      - {name: asset_id,          source_header: "Asset ID",       sql_type: TEXT,   nullable: true,  key: asset_id}
+      - {name: se_sponsor_email,  source_header: "SE Sponsor",     sql_type: TEXT,   nullable: false, key: person_email}
+      - {name: outcome,           source_header: "Outcome",        sql_type: TEXT,   nullable: false, taxonomy: motion_outcome}
+      - {name: notes,             source_header: "Notes",          sql_type: TEXT,   nullable: true}
+
+  - internal_name: partner_feedback
+    sheet_name: Partner_Feedback
+    description: "Closed-loop feedback ledger — TAC patterns land here via related_case_id (the 3 → 2 loop)."
+    pk_column: feedback_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: feedback_id,       source_header: "Feedback ID",    sql_type: BIGINT, nullable: false}
+      - {name: received_date,     source_header: "Received",       sql_type: DATE,   nullable: false}
+      - {name: partner_id,        source_header: "Partner ID",     sql_type: TEXT,   nullable: false, key: partner_id}
+      - {name: source,            source_header: "Source",         sql_type: TEXT,   nullable: false, taxonomy: feedback_source}
+      - {name: category,          source_header: "Category",       sql_type: TEXT,   nullable: false, taxonomy: feedback_category}
+      - {name: severity,          source_header: "Severity",       sql_type: TEXT,   nullable: false, taxonomy: priority_level}
+      - {name: summary,           source_header: "Summary",        sql_type: TEXT,   nullable: false}
+      - {name: related_case_id,   source_header: "Related TAC Case", sql_type: TEXT, nullable: true,  key: case_id}
+      - {name: decided_action,    source_header: "Decided Action", sql_type: TEXT,   nullable: false, taxonomy: partner_action}
+      - {name: status,            source_header: "Status",         sql_type: TEXT,   nullable: false, taxonomy: ask_status}
+      - {name: owner_email,       source_header: "Owner",          sql_type: TEXT,   nullable: false, key: person_email}
+
+  - internal_name: partner_gaps
+    sheet_name: Partner_Gaps
+    description: "First-class gap ledger with a closure lifecycle — the engine's 'measurable gap-closure progress by partner' KPI."
+    pk_column: gap_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: gap_id,            source_header: "Gap ID",         sql_type: BIGINT, nullable: false}
+      - {name: identified_date,   source_header: "Identified",     sql_type: DATE,   nullable: false}
+      - {name: partner_id,        source_header: "Partner ID",     sql_type: TEXT,   nullable: false, key: partner_id}
+      - {name: gap_type,          source_header: "Gap Type",       sql_type: TEXT,   nullable: false, taxonomy: partner_gap_type}
+      - {name: be_tags,           source_header: "BE Tags",        sql_type: TEXT,   nullable: true,  taxonomy: be_tag, multi_value: true}
+      - {name: severity,          source_header: "Severity",       sql_type: TEXT,   nullable: false, taxonomy: priority_level}
+      - {name: source,            source_header: "Source",         sql_type: TEXT,   nullable: false, taxonomy: feedback_source}
+      - {name: description,       source_header: "Description",    sql_type: TEXT,   nullable: false}
+      - {name: closure_action,    source_header: "Closure Action", sql_type: TEXT,   nullable: false, taxonomy: partner_action}
+      - {name: linked_feedback_id, source_header: "Linked Feedback ID", sql_type: BIGINT, nullable: true, ref: partner_feedback.feedback_id}
+      - {name: linked_session_id, source_header: "Linked Session ID", sql_type: BIGINT, nullable: true, ref: enablement_sessions.session_id}
+      - {name: status,            source_header: "Status",         sql_type: TEXT,   nullable: false, taxonomy: gap_status}
+      - {name: target_close_date, source_header: "Target Close",   sql_type: DATE,   nullable: true}
+      - {name: closed_date,       source_header: "Closed",         sql_type: DATE,   nullable: true}
+      - {name: owner_email,       source_header: "Owner",          sql_type: TEXT,   nullable: false, key: person_email}

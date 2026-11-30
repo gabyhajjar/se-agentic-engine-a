@@ -1,0 +1,174 @@
+# Engine 1 — Pipeline, Activities & BE Engagement (master workbook)
+# One SharePoint workbook, five registered sheets → five data.* tables.
+# Multi-sheet model (P8-2): each sheet is its own data.* table; registry rows
+# share sharepoint_file_id (the "same workbook" indicator) and carry an
+# `engine` tenant tag; uniqueness is (sharepoint_file_id, sheet_name).
+#
+# Pipeline is a THREE-TIER model:
+#   funnel_creation (ideas) → internal_funnel (real deals, not in SFDC) → funnel (SFDC mirror)
+# Ideas convert via converted_internal_deal_id / converted_deal_id; internal
+# deals graduate via promoted_deal_id. status='promoted_to_sfdc' prevents
+# double counting when dashboards sum both funnels.
+engine: "1-pipeline-activities-be"
+workbook: "SE_Master_Workbook.xlsx"
+output_dir: "pilots/engine1-pipeline"
+sharepoint_path: null          # set at registration (Phase C)
+
+tables:
+  - internal_name: funnel
+    sheet_name: Funnel
+    description: "SFDC-mirrored pipeline, refreshed from manual exports via import-maps/sfdc-funnel.yaml. Import-only; humans curate only vertical / source_creation_idea_id / notes (preserved on upsert)."
+    pk_column: deal_id
+    pk_strategy: natural
+    columns:
+      - {name: deal_id,               source_header: "Deal ID",            sql_type: TEXT,    nullable: false, key: deal_id}
+      - {name: sav_id,                source_header: "SAV ID",             sql_type: TEXT,    nullable: false, key: sav_id}
+      - {name: account_name,          source_header: "Account Name",       sql_type: TEXT,    nullable: false}
+      - {name: opportunity_name,      source_header: "Opportunity Name",   sql_type: TEXT,    nullable: false}
+      - {name: stage,                 source_header: "Stage",              sql_type: TEXT,    nullable: false, taxonomy: funnel_stage}
+      - {name: forecast_category,     source_header: "Forecast Category",  sql_type: TEXT,    nullable: false, taxonomy: forecast_category}
+      - {name: amount_usd,            source_header: "Amount (USD)",       sql_type: NUMERIC, nullable: false}
+      - {name: fiscal_quarter,        source_header: "Fiscal Quarter",     sql_type: TEXT,    nullable: false, format: fiscal_quarter}
+      - {name: close_date,            source_header: "Close Date",         sql_type: DATE,    nullable: false}
+      - {name: am_email,              source_header: "AM Email",           sql_type: TEXT,    nullable: false, key: person_email}
+      - {name: se_email,              source_header: "SE Email",           sql_type: TEXT,    nullable: false, key: person_email}
+      - {name: be_tags,               source_header: "BE Tags",            sql_type: TEXT,    nullable: true,  taxonomy: be_tag, multi_value: true}
+      - {name: partner_names,         source_header: "Partners",           sql_type: TEXT,    nullable: true,  multi_value: true}
+      - {name: vertical,              source_header: "Vertical",           sql_type: TEXT,    nullable: true,  taxonomy: vertical}
+      - {name: source_creation_idea_id, source_header: "Source Idea ID",   sql_type: BIGINT,  nullable: true,  ref: funnel_creation.idea_id}
+      - {name: sfdc_last_refresh,     source_header: "SFDC Refresh Date",  sql_type: DATE,    nullable: false}
+      - {name: notes,                 source_header: "Notes",              sql_type: TEXT,    nullable: true}
+      # Daily Brief demo (2026-07-20): curated risk columns — NOT part of the
+      # SFDC import map, preserved on upsert like vertical/notes. Appended last
+      # to match the live structure-editor column order (seed-drift rule).
+      - {name: risk_flag,             source_header: "At Risk",            sql_type: BOOLEAN, nullable: true}
+      - {name: risk_reason,           source_header: "Risk Reason",        sql_type: TEXT,    nullable: true}
+
+  - internal_name: internal_funnel
+    sheet_name: Internal_Funnel
+    description: "Deals the team works OUTSIDE SFDC — the internal book of record. Fully chat/Excel writable. Graduates to the SFDC funnel via promoted_deal_id + status='promoted_to_sfdc'."
+    pk_column: internal_deal_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: internal_deal_id,      source_header: "Internal Deal ID",   sql_type: BIGINT,  nullable: false}
+      - {name: created_date,          source_header: "Created Date",       sql_type: DATE,    nullable: false}
+      - {name: sav_id,                source_header: "SAV ID",             sql_type: TEXT,    nullable: false, key: sav_id}
+      - {name: account_name,          source_header: "Account Name",       sql_type: TEXT,    nullable: false}
+      - {name: opportunity_name,      source_header: "Opportunity Name",   sql_type: TEXT,    nullable: false}
+      - {name: stage,                 source_header: "Stage",              sql_type: TEXT,    nullable: false, taxonomy: funnel_stage}
+      - {name: forecast_category,     source_header: "Forecast Category",  sql_type: TEXT,    nullable: true,  taxonomy: forecast_category}
+      - {name: est_amount_usd,        source_header: "Est. Amount (USD)",  sql_type: NUMERIC, nullable: true}
+      - {name: target_quarter,        source_header: "Target Quarter",     sql_type: TEXT,    nullable: true,  format: fiscal_quarter}
+      - {name: est_close_date,        source_header: "Est. Close Date",    sql_type: DATE,    nullable: true}
+      - {name: am_email,              source_header: "AM Email",           sql_type: TEXT,    nullable: true,  key: person_email}
+      - {name: se_email,              source_header: "SE Email",           sql_type: TEXT,    nullable: false, key: person_email}
+      - {name: be_tags,               source_header: "BE Tags",            sql_type: TEXT,    nullable: true,  taxonomy: be_tag, multi_value: true}
+      - {name: partner_names,         source_header: "Partners",           sql_type: TEXT,    nullable: true,  multi_value: true}
+      - {name: vertical,              source_header: "Vertical",           sql_type: TEXT,    nullable: true,  taxonomy: vertical}
+      - {name: source_creation_idea_id, source_header: "Source Idea ID",   sql_type: BIGINT,  nullable: true,  ref: funnel_creation.idea_id}
+      - {name: next_step,             source_header: "Next Step",          sql_type: TEXT,    nullable: false}
+      - {name: next_step_due,         source_header: "Next Step Due",      sql_type: DATE,    nullable: false}
+      - {name: status,                source_header: "Status",             sql_type: TEXT,    nullable: false, taxonomy: internal_deal_status}
+      - {name: promoted_deal_id,      source_header: "Promoted Deal ID",   sql_type: TEXT,    nullable: true,  key: deal_id}
+      - {name: notes,                 source_header: "Notes",              sql_type: TEXT,    nullable: true}
+
+  - internal_name: funnel_creation
+    sheet_name: Funnel_Creation
+    description: "Early-stage ideas and value hypotheses — the pre-funnel creation motion. Converts to internal_funnel and/or the SFDC funnel."
+    pk_column: idea_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: idea_id,           source_header: "Idea ID",           sql_type: BIGINT,  nullable: false}
+      - {name: created_date,      source_header: "Created Date",      sql_type: DATE,    nullable: false}
+      - {name: sav_id,            source_header: "SAV ID",            sql_type: TEXT,    nullable: false, key: sav_id}
+      - {name: account_name,      source_header: "Account Name",      sql_type: TEXT,    nullable: false}
+      - {name: title,             source_header: "Idea Title",        sql_type: TEXT,    nullable: false}
+      - {name: value_hypothesis,  source_header: "Value Hypothesis",  sql_type: TEXT,    nullable: false}
+      - {name: be_tags,           source_header: "BE Tags",           sql_type: TEXT,    nullable: false, taxonomy: be_tag, multi_value: true}
+      - {name: partner_names,     source_header: "Partners",          sql_type: TEXT,    nullable: true,  multi_value: true}
+      - {name: vertical,          source_header: "Vertical",          sql_type: TEXT,    nullable: true,  taxonomy: vertical}
+      - {name: est_value_usd,     source_header: "Est. Value (USD)",  sql_type: NUMERIC, nullable: true}
+      - {name: target_quarter,    source_header: "Target Quarter",    sql_type: TEXT,    nullable: true,  format: fiscal_quarter}
+      - {name: next_step,         source_header: "Next Step",         sql_type: TEXT,    nullable: false}
+      - {name: next_step_due,     source_header: "Next Step Due",     sql_type: DATE,    nullable: false}
+      - {name: owner_se_email,    source_header: "SE Owner",          sql_type: TEXT,    nullable: false, key: person_email}
+      - {name: owner_am_email,    source_header: "AM Owner",          sql_type: TEXT,    nullable: true,  key: person_email}
+      - {name: status,            source_header: "Status",            sql_type: TEXT,    nullable: false, taxonomy: creation_status}
+      - {name: converted_internal_deal_id, source_header: "Converted Internal ID", sql_type: BIGINT, nullable: true, ref: internal_funnel.internal_deal_id}
+      - {name: converted_deal_id, source_header: "Converted Deal ID", sql_type: TEXT,    nullable: true,  key: deal_id}
+      - {name: notes,             source_header: "Notes",             sql_type: TEXT,    nullable: true}
+      # Added to the LIVE table via the portal structure editor on 2026-07-07
+      # (interaction playbook #7 attribution); appended last to match the
+      # registry's column order. Seed caught up 2026-07-09 after a pristine
+      # re-upload dropped the header and aborted this sheet's sync.
+      - {name: source_insight_id, source_header: "Source Insight ID", sql_type: BIGINT,  nullable: true,  ref: insights.insight_id}
+
+  - internal_name: activities
+    sheet_name: Activities
+    description: "Every SE/AM/BE activity, always tagged with intent (creation | stage_progress | learning). Links to an SFDC deal, an internal deal, and/or an idea."
+    pk_column: activity_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: activity_id,        source_header: "Activity ID",      sql_type: BIGINT, nullable: false}
+      - {name: activity_date,      source_header: "Date",             sql_type: DATE,   nullable: false}
+      - {name: activity_type,      source_header: "Type",             sql_type: TEXT,   nullable: false, taxonomy: activity_type}
+      - {name: intent,             source_header: "Intent",           sql_type: TEXT,   nullable: false, taxonomy: activity_intent}
+      - {name: sav_id,             source_header: "SAV ID",           sql_type: TEXT,   nullable: false, key: sav_id}
+      - {name: account_name,       source_header: "Account Name",     sql_type: TEXT,   nullable: false}
+      - {name: deal_id,            source_header: "Deal ID",          sql_type: TEXT,   nullable: true,  key: deal_id}
+      - {name: internal_deal_id,   source_header: "Internal Deal ID", sql_type: BIGINT, nullable: true,  ref: internal_funnel.internal_deal_id}
+      - {name: idea_id,            source_header: "Idea ID",          sql_type: BIGINT, nullable: true,  ref: funnel_creation.idea_id}
+      - {name: be_tags,            source_header: "BE Tags",          sql_type: TEXT,   nullable: true,  taxonomy: be_tag, multi_value: true}
+      - {name: partner_names,      source_header: "Partners",         sql_type: TEXT,   nullable: true,  multi_value: true}
+      - {name: performed_by_email, source_header: "Performed By",     sql_type: TEXT,   nullable: false, key: person_email}
+      - {name: participants,       source_header: "Participants",     sql_type: TEXT,   nullable: true}
+      - {name: asset_id,           source_header: "Asset ID",         sql_type: TEXT,   nullable: true,  key: asset_id}   # forward-link to Engine 4
+      - {name: summary,            source_header: "Summary",          sql_type: TEXT,   nullable: false}
+      - {name: outcome_next_step,  source_header: "Outcome / Next Step", sql_type: TEXT, nullable: true}
+      # Daily Brief demo (2026-07-20): activities can be created standalone
+      # (Engine 1) or derive from an Engine 5 event capture — this back-link
+      # records the origin. Appended last (seed-drift rule).
+      - {name: source_capture_id,  source_header: "Source Capture ID", sql_type: BIGINT, nullable: true, ref: event_captures.capture_id}
+
+  - internal_name: be_planning
+    sheet_name: BE_Planning
+    description: "Consolidated BE plan per account: one row per account × BE focus item (priorities, milestones, asks)."
+    pk_column: plan_item_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: plan_item_id,      source_header: "Plan Item ID",     sql_type: BIGINT, nullable: false}
+      - {name: sav_id,            source_header: "SAV ID",           sql_type: TEXT,   nullable: false, key: sav_id}
+      - {name: account_name,      source_header: "Account Name",     sql_type: TEXT,   nullable: false}
+      - {name: be_tag,            source_header: "BE",               sql_type: TEXT,   nullable: false, taxonomy: be_tag}
+      - {name: priority,          source_header: "Priority",         sql_type: TEXT,   nullable: false, taxonomy: priority_level}
+      - {name: architecture_focus, source_header: "Architecture Focus", sql_type: TEXT, nullable: false}
+      - {name: milestone,         source_header: "Milestone",        sql_type: TEXT,   nullable: false}
+      - {name: milestone_due,     source_header: "Milestone Due",    sql_type: DATE,   nullable: true}
+      - {name: milestone_status,  source_header: "Milestone Status", sql_type: TEXT,   nullable: false, taxonomy: milestone_status}
+      - {name: be_lead_email,     source_header: "BE Lead",          sql_type: TEXT,   nullable: true,  key: person_email}
+      - {name: se_email,          source_header: "SE",               sql_type: TEXT,   nullable: false, key: person_email}
+      - {name: active_ask,        source_header: "Active Ask",       sql_type: TEXT,   nullable: true}
+      - {name: ask_owner_email,   source_header: "Ask Owner",        sql_type: TEXT,   nullable: true,  key: person_email}
+      - {name: ask_status,        source_header: "Ask Status",       sql_type: TEXT,   nullable: true,  taxonomy: ask_status}
+      - {name: last_review_date,  source_header: "Last Review",      sql_type: DATE,   nullable: true}
+      - {name: review_notes,      source_header: "Review Notes",     sql_type: TEXT,   nullable: true}
+
+  - internal_name: be_reviews
+    sheet_name: BE_Reviews
+    description: "One row per account BE review — what was reviewed, decided, and due next (the brief's 'BE review inputs')."
+    pk_column: review_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: review_id,         source_header: "Review ID",         sql_type: BIGINT, nullable: false}
+      - {name: review_date,       source_header: "Review Date",       sql_type: DATE,   nullable: false}
+      - {name: sav_id,            source_header: "SAV ID",            sql_type: TEXT,   nullable: false, key: sav_id}
+      - {name: account_name,      source_header: "Account Name",      sql_type: TEXT,   nullable: false}
+      - {name: be_tags,           source_header: "BE Tags",           sql_type: TEXT,   nullable: false, taxonomy: be_tag, multi_value: true}
+      - {name: be_lead_email,     source_header: "BE Lead",           sql_type: TEXT,   nullable: false, key: person_email}
+      - {name: se_email,          source_header: "SE",                sql_type: TEXT,   nullable: false, key: person_email}
+      - {name: am_email,          source_header: "AM",                sql_type: TEXT,   nullable: true,  key: person_email}
+      - {name: inputs_from_be,    source_header: "Inputs from BE",    sql_type: TEXT,   nullable: false}
+      - {name: inputs_from_se_am, source_header: "Inputs from SE/AM", sql_type: TEXT,   nullable: false}
+      - {name: decisions,         source_header: "Decisions",         sql_type: TEXT,   nullable: false}
+      - {name: follow_up_actions, source_header: "Follow-up Actions", sql_type: TEXT,   nullable: true}
+      - {name: next_review_date,  source_header: "Next Review",       sql_type: DATE,   nullable: false}

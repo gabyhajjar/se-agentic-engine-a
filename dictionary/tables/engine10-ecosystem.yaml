@@ -1,0 +1,79 @@
+# Engine 10 — Ecosystem Communities & Channel Development
+# Mints member_id (MBR-###). Members join partners (2, employer) and verticals
+# (7); influence events attribute pipeline impact to ideas/deals (1) and the
+# events where relationships formed (5).
+engine: "10-ecosystem-communities"
+workbook: "Ecosystem_Communities.xlsx"
+output_dir: "pilots/engine10-ecosystem"
+sharepoint_path: null
+
+tables:
+  - internal_name: members
+    sheet_name: Members
+    description: "Ecosystem capability map — MINTS member_id; the searchable who-knows-what registry."
+    pk_column: member_id
+    pk_strategy: natural
+    columns:
+      - {name: member_id,        source_header: "Member ID",      sql_type: TEXT,    nullable: false, key: member_id}
+      - {name: full_name,        source_header: "Name",           sql_type: TEXT,    nullable: false}
+      - {name: org_name,         source_header: "Organisation",   sql_type: TEXT,    nullable: true}
+      - {name: member_type,      source_header: "Type",           sql_type: TEXT,    nullable: false, taxonomy: member_type}
+      - {name: partner_id,       source_header: "Partner ID",     sql_type: TEXT,    nullable: true,  key: partner_id}
+      - {name: certifications,   source_header: "Certifications", sql_type: TEXT,    nullable: true}
+      - {name: skills_be_tags,   source_header: "Skills (BE)",    sql_type: TEXT,    nullable: true,  taxonomy: be_tag, multi_value: true}
+      - {name: verticals,        source_header: "Verticals",      sql_type: TEXT,    nullable: true,  taxonomy: vertical, multi_value: true}
+      - {name: city,             source_header: "City",           sql_type: TEXT,    nullable: true}
+      - {name: engagement_score, source_header: "Engagement",     sql_type: BIGINT,  nullable: true}
+      - {name: owner_se_email,   source_header: "SE Owner",       sql_type: TEXT,    nullable: false, key: person_email}
+      - {name: active,           source_header: "Active",         sql_type: BOOLEAN, nullable: false}
+      - {name: community_ids,    source_header: "Communities",    sql_type: TEXT,    nullable: true,  key: community_id, multi_value: true}
+
+  - internal_name: influence_events
+    sheet_name: Influence_Events
+    description: "Measurable pipeline influence: which member shaped which idea/deal, and where."
+    pk_column: influence_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: influence_id,      source_header: "Influence ID",   sql_type: BIGINT, nullable: false}
+      - {name: influence_date,    source_header: "Date",           sql_type: DATE,   nullable: false}
+      - {name: member_id,         source_header: "Member ID",      sql_type: TEXT,   nullable: false, key: member_id}
+      - {name: sav_id,            source_header: "SAV ID",         sql_type: TEXT,   nullable: true,  key: sav_id}
+      - {name: account_name,      source_header: "Account Name",   sql_type: TEXT,   nullable: true}
+      - {name: description,       source_header: "Description",    sql_type: TEXT,   nullable: false}
+      - {name: related_idea_id,   source_header: "Related Idea",   sql_type: BIGINT, nullable: true,  ref: funnel_creation.idea_id}
+      - {name: related_deal_id,   source_header: "Related Deal",   sql_type: TEXT,   nullable: true,  key: deal_id}
+      - {name: related_event_id,  source_header: "Related Event",  sql_type: TEXT,   nullable: true,  key: event_id}
+      - {name: recorded_by_email, source_header: "Recorded By",    sql_type: TEXT,   nullable: false, key: person_email}
+
+  - internal_name: communities
+    sheet_name: Communities
+    description: "Community charters — MINTS community_id; the entity that can be 'active' and hold sessions."
+    pk_column: community_id
+    pk_strategy: natural
+    columns:
+      - {name: community_id,     source_header: "Community ID",     sql_type: TEXT,    nullable: false, key: community_id}
+      - {name: community_name,   source_header: "Community Name",   sql_type: TEXT,    nullable: false}
+      - {name: community_type,   source_header: "Type",             sql_type: TEXT,    nullable: false, taxonomy: community_type}
+      - {name: webex_space_name, source_header: "Webex Space",      sql_type: TEXT,    nullable: true}
+      - {name: cadence,          source_header: "Cadence",          sql_type: TEXT,    nullable: false, taxonomy: meeting_cadence}
+      - {name: owner_se_email,   source_header: "SE Owner",         sql_type: TEXT,    nullable: false, key: person_email}
+      - {name: member_count,     source_header: "Member Count",     sql_type: BIGINT,  nullable: true}
+      - {name: active,           source_header: "Active",           sql_type: BOOLEAN, nullable: false}
+      - {name: charter_note,     source_header: "Charter",          sql_type: TEXT,    nullable: true}
+
+  - internal_name: community_sessions
+    sheet_name: Community_Sessions
+    description: "Session series per community — active-communities-and-sessions measure + pull-through to workshops/opportunities."
+    pk_column: session_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: session_id,          source_header: "Session ID",       sql_type: BIGINT, nullable: false}
+      - {name: community_id,        source_header: "Community ID",     sql_type: TEXT,   nullable: false, key: community_id}
+      - {name: session_date,        source_header: "Date",             sql_type: DATE,   nullable: false}
+      - {name: topic,               source_header: "Topic",            sql_type: TEXT,   nullable: false}
+      - {name: presenter_email,     source_header: "Presenter Email",  sql_type: TEXT,   nullable: true,  key: person_email}
+      - {name: presenter_member_id, source_header: "Presenter Member", sql_type: TEXT,   nullable: true,  key: member_id}
+      - {name: attendees_count,     source_header: "Attendees",        sql_type: BIGINT, nullable: true}
+      - {name: pull_through_note,   source_header: "Pull-Through",     sql_type: TEXT,   nullable: true}
+      - {name: related_event_id,    source_header: "Related Event",    sql_type: TEXT,   nullable: true,  key: event_id}
+      - {name: related_idea_id,     source_header: "Related Idea",     sql_type: BIGINT, nullable: true,  ref: funnel_creation.idea_id}

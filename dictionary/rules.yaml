@@ -1,0 +1,359 @@
+# SE Engine — declarative nudge/escalation rules (P8-4 v2, DB-backed).
+#
+# Ground rule 11 (seed → DB → portal): this file seeds app.rules at worker
+# startup (ON CONFLICT DO NOTHING — existing rows, including portal edits,
+# always win). After first seed the admin portal owns the rows.
+#
+# Rule model — three families, selected by `family` (default date_threshold):
+#
+# date_threshold (v1 — covers every original hardcoded family plus the v0.3
+# additions):
+#   findings = rows of data.<source_table> matching `filters` (secure_query
+#   Filter JSON — identifiers validated against the live registry) whose
+#   `date_column` is more than <threshold> days in the past.
+#   threshold = threshold_days, or app.sla_settings[sla_ref]; when sla_ref
+#   resolves to a map and severity_column is set, the threshold is per-row.
+#   inclusive: true fires at exactly <threshold> days (>=), else strictly (>).
+#
+# anti_join (lane K): source rows LACKING a matching row in `anti_table`
+#   (source anti_join_source_column == anti anti_join_target_column, with
+#   `anti_filters` applied on the anti side). Two aging modes, one per rule:
+#   - anti_date_column SET  -> the threshold is an anti-side recency window:
+#     only anti rows at most <threshold> days old suppress; the source is NOT
+#     aged (date_column optional — {days} renders from it when set, else '').
+#   - anti_date_column NULL -> the source ages on date_column exactly like
+#     v1, and ANY matching anti row suppresses (no recency).
+#
+# join (lane K): source rows that DO have a matching row in `join_table`
+#   (join_source_column == join_target_column, `join_filters` applied on the
+#   match). Source side exactly v1 (threshold 0 + inclusive: true = every
+#   passing row fires). The matched row's join_display_column renders as
+#   {jdisplay} (first match).
+#
+# Rendering: line = "<marker> " + line_template, where marker becomes 🔴 when
+#   the finding escalates (escalate: true, or row severity ∈ escalate_values).
+#   Template fields: {id} {display} {account} {owner} {severity} {date}
+#   {days} {limit} {extra} — resolved from the correspondingly named columns —
+#   plus {jdisplay} (join family only).
+# entity_prefix keys app.nudge_log cooldown entries: "<prefix>:<id>".
+
+rules:
+  # ── original five families, re-expressed (Engines 1 + 3) ──
+  - name: tac_stall
+    description: "Open TAC cases silent past their per-severity SLA."
+    source_table: tac_cases
+    id_column: case_id
+    display_column: title
+    account_column: account_name
+    owner_column: owner_email
+    date_column: last_update_date
+    severity_column: severity
+    sla_ref: tac_stall_days
+    filters:
+      - {column: status, op: not_in, value: [resolved, closed]}
+    marker: "🟠"
+    escalate_values: [sev1, sev2]
+    entity_prefix: tac
+    line_template: "**TAC {id}** ({severity}) {account} — *{display}* — **{days}d silent** (SLA {limit}d), owner {owner}"
+    sort: 10
+
+  - name: creation_next_step_overdue
+    description: "Funnel-creation ideas whose next step due date has passed."
+    source_table: funnel_creation
+    id_column: idea_id
+    display_column: title
+    account_column: account_name
+    owner_column: owner_se_email
+    date_column: next_step_due
+    extra_column: next_step
+    threshold_days: 0
+    filters:
+      - {column: status, op: in, value: [idea, qualifying]}
+    marker: "🟡"
+    entity_prefix: idea
+    line_template: "**idea #{id}** {account} — *{display}* — next step \"{extra}\" **{days}d overdue**, owner {owner}"
+    sort: 20
+
+  - name: internal_next_step_overdue
+    description: "Active internal deals whose next step due date has passed."
+    source_table: internal_funnel
+    id_column: internal_deal_id
+    display_column: opportunity_name
+    account_column: account_name
+    owner_column: se_email
+    date_column: next_step_due
+    extra_column: next_step
+    threshold_days: 0
+    filters:
+      - {column: status, op: eq, value: active}
+    marker: "🟡"
+    entity_prefix: internal
+    line_template: "**internal deal #{id}** {account} — *{display}* — next step \"{extra}\" **{days}d overdue**, owner {owner}"
+    sort: 21
+
+  - name: cx_next_action_overdue
+    description: "Active CX engagements whose next action due date has passed."
+    source_table: cx_engagements
+    id_column: engagement_id
+    display_column: engagement_name
+    account_column: account_name
+    owner_column: owner_se_email
+    date_column: next_action_due
+    extra_column: next_action
+    threshold_days: 0
+    filters:
+      - {column: status, op: not_in, value: [completed, cancelled]}
+    marker: "🟡"
+    entity_prefix: cx
+    line_template: "**CX engagement #{id}** {account} — *{display}* — next step \"{extra}\" **{days}d overdue**, owner {owner}"
+    sort: 22
+
+  - name: internal_unpromoted
+    description: "Active internal deals never entered in SFDC past the review window."
+    source_table: internal_funnel
+    id_column: internal_deal_id
+    display_column: opportunity_name
+    account_column: account_name
+    owner_column: se_email
+    date_column: created_date
+    sla_ref: internal_deal_unpromoted_review_days
+    inclusive: true
+    filters:
+      - {column: status, op: eq, value: active}
+    marker: "⚪"
+    entity_prefix: internal
+    line_template: "**internal deal #{id}** {account} — *{display}* active **{days}d** without SFDC entry ({owner})"
+    sort: 30
+
+  - name: cx_stale
+    description: "CX engagements silent past the staleness SLA."
+    source_table: cx_engagements
+    id_column: engagement_id
+    display_column: engagement_name
+    account_column: account_name
+    owner_column: owner_se_email
+    date_column: last_update_date
+    sla_ref: cx_engagement_stale_days
+    filters:
+      - {column: status, op: not_in, value: [completed, cancelled]}
+    marker: "⚪"
+    entity_prefix: cx
+    line_template: "**CX #{id}** {account} — *{display}* — **{days}d silent** ({owner})"
+    sort: 31
+
+  - name: be_ask_overdue
+    description: "BE asks still open past the review-escalation SLA."
+    source_table: be_planning
+    id_column: plan_item_id
+    display_column: active_ask
+    account_column: account_name
+    owner_column: ask_owner_email
+    date_column: last_review_date
+    extra_column: be_tag
+    sla_ref: be_ask_overdue_escalate_days
+    filters:
+      - {column: ask_status, op: eq, value: open}
+    marker: "⚪"
+    entity_prefix: ask
+    line_template: "**BE ask** {account} × {extra} — \"{display}\" open since review {date} ({owner})"
+    sort: 32
+
+  # ── v0.3 additions (2026-07-06) ──
+  - name: handoff_pending
+    description: "Handoffs awaiting a decision past the pending SLA (Engine 3)."
+    source_table: handoffs
+    id_column: handoff_id
+    display_column: criteria_summary
+    account_column: account_name
+    owner_column: to_owner_email
+    date_column: requested_date
+    extra_column: handoff_type
+    sla_ref: handoff_pending_days
+    filters:
+      - {column: status, op: in, value: [requested, in_review]}
+    marker: "🟠"
+    entity_prefix: handoff
+    line_template: "**handoff #{id}** {account} ({extra}) awaiting decision **{days}d** (SLA {limit}d) — receiver {owner}"
+    sort: 40
+
+  - name: partner_gap_overdue
+    description: "Partner gaps past their target close date (Engine 2)."
+    source_table: partner_gaps
+    id_column: gap_id
+    display_column: partner_id
+    owner_column: owner_email
+    date_column: target_close_date
+    extra_column: gap_type
+    threshold_days: 0
+    filters:
+      - {column: status, op: in, value: [open, in_progress]}
+      - {column: target_close_date, op: is_not_null}
+    marker: "🟠"
+    entity_prefix: gap
+    line_template: "**partner gap #{id}** {display} ({extra}) **{days}d** past target close, owner {owner}"
+    sort: 41
+
+  - name: be_review_overdue
+    description: "Account BE reviews past their next scheduled date (Engine 1)."
+    source_table: be_reviews
+    id_column: review_id
+    account_column: account_name
+    owner_column: be_lead_email
+    date_column: next_review_date
+    threshold_days: 0
+    filters: []
+    marker: "⚪"
+    entity_prefix: bereview
+    line_template: "**BE review** {account} — next review **{days}d overdue** ({owner})"
+    sort: 42
+
+  - name: insight_uncurated
+    description: "New insights not curated within the SLA (Engine 6)."
+    source_table: insights
+    id_column: insight_id
+    display_column: insight_type
+    owner_column: curator_email
+    date_column: logged_date
+    sla_ref: insight_uncurated_days
+    filters:
+      - {column: status, op: eq, value: new}
+    marker: "⚪"
+    entity_prefix: insight
+    line_template: "**insight #{id}** ({display}) uncurated **{days}d**, curator {owner}"
+    sort: 43
+
+  - name: pack_stale
+    description: "Live vertical packs unrefreshed past the staleness SLA (Engine 7)."
+    source_table: vertical_packs
+    id_column: pack_id
+    display_column: title
+    owner_column: owner_email
+    date_column: last_updated
+    extra_column: vertical
+    sla_ref: pack_stale_days
+    filters:
+      - {column: status, op: eq, value: live}
+    marker: "⚪"
+    entity_prefix: pack
+    line_template: "**pack #{id}** *{display}* ({extra}) unrefreshed **{days}d** (SLA {limit}d), owner {owner}"
+    sort: 44
+
+  - name: capture_followup
+    description: "Event captures still unworked past the follow-up SLA (Engine 5)."
+    source_table: event_captures
+    id_column: capture_id
+    display_column: contact_name
+    owner_column: owning_se_email
+    date_column: captured_date
+    extra_column: event_id
+    sla_ref: event_capture_followup_days
+    filters:
+      - {column: follow_up_status, op: eq, value: new}
+    marker: "🟡"
+    entity_prefix: capture
+    line_template: "**capture #{id}** {display} @ {extra} unworked **{days}d**, owner {owner}"
+    sort: 45
+
+  # ── interaction playbook #3 (approved 2026-07-07): Whisper-to-Pipeline ──
+  - name: influence_unlinked
+    description: "Community influence tips never converted into an idea or deal (Engine 10 -> 1)."
+    source_table: influence_events
+    id_column: influence_id
+    display_column: description
+    owner_column: recorded_by_email
+    date_column: influence_date
+    extra_column: member_id
+    sla_ref: influence_unlinked_days
+    filters:
+      - {column: related_idea_id, op: is_null}
+      - {column: related_deal_id, op: is_null}
+    marker: "\U0001F7E1"
+    entity_prefix: infl
+    line_template: "**influence #{id}** ({extra}) \"{display}\" unlinked **{days}d** — make it an idea? ({owner})"
+    sort: 46
+
+  # ── lane K (2026-07-07): anti-join + cross-table join families ──
+  - name: community_session_gap
+    description: "Active communities with no session inside the cadence window (Engine 10)."
+    family: anti_join
+    source_table: communities
+    id_column: community_id
+    display_column: community_name
+    owner_column: owner_se_email
+    anti_table: community_sessions
+    anti_join_source_column: community_id
+    anti_join_target_column: community_id
+    anti_date_column: session_date
+    sla_ref: community_session_gap_days
+    filters:
+      - {column: active, op: eq, value: true}
+    marker: "⚪"
+    entity_prefix: cmty
+    line_template: "**{display}** ({id}) — no session in **{limit}d+** ({owner})"
+    sort: 50
+
+  - name: assistant_feedback_pulse
+    description: "Live assistants with no user feedback inside the pulse window (Engine 9)."
+    family: anti_join
+    source_table: assistants
+    id_column: assistant_id
+    display_column: name
+    owner_column: owner_email
+    anti_table: assistant_feedback
+    anti_join_source_column: assistant_id
+    anti_join_target_column: assistant_id
+    anti_date_column: feedback_date
+    sla_ref: assistant_feedback_pulse_days
+    filters:
+      - {column: status, op: eq, value: live}
+    entity_prefix: aia
+    line_template: "**{display}** ({id}) live with no feedback in **{limit}d+** — ask its users? ({owner})"
+    sort: 51
+
+  - name: won_deal_no_story
+    description: "Deals closed won past the grace window with no win story logged (playbook #2 chaser)."
+    family: anti_join
+    source_table: funnel
+    id_column: deal_id
+    display_column: opportunity_name
+    account_column: account_name
+    owner_column: se_email
+    date_column: close_date
+    anti_table: win_stories
+    anti_join_source_column: deal_id
+    anti_join_target_column: deal_id
+    sla_ref: won_story_grace_days
+    filters:
+      - {column: stage, op: eq, value: 5_closed_won}
+    marker: "🟡"
+    entity_prefix: wonstory
+    line_template: "**{display}** {account} closed won **{days}d ago** — no win story yet ({owner})"
+    sort: 52
+
+  - name: commit_deal_at_risk
+    description: "Sev1/sev2 TAC cases sitting on COMMIT-forecast deals (playbook #13 sentinel join)."
+    family: join
+    source_table: tac_cases
+    id_column: case_id
+    display_column: title
+    account_column: account_name
+    owner_column: owner_email
+    date_column: last_update_date
+    severity_column: severity
+    threshold_days: 0
+    inclusive: true
+    join_table: funnel
+    join_source_column: deal_id
+    join_target_column: deal_id
+    join_display_column: opportunity_name
+    join_filters:
+      - {column: forecast_category, op: eq, value: commit}
+    filters:
+      - {column: status, op: not_in, value: [resolved, closed]}
+      - {column: severity, op: in, value: [sev1, sev2]}
+      - {column: deal_id, op: is_not_null}
+    escalate_values: [sev1]
+    marker: "🟠"
+    entity_prefix: commitrisk
+    line_template: "**TAC {id}** ({severity}) on COMMIT deal *{jdisplay}* — {account}, silent **{days}d** ({owner})"
+    sort: 53

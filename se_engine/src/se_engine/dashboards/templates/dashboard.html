@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.plot.ly 'unsafe-inline'; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'">
+<title>{{ title }}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap">
+<style>
+  :root {
+    /* Cool Mist type stacks (web fonts + graceful fallbacks) */
+    --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif;
+    --font-serif: 'Newsreader', Georgia, 'Times New Roman', serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    /* Cool Mist surfaces */
+    --surface: #ffffff;
+    --surface-2: #f2f6f8;
+    --hairline: #e4ecf1;
+    --hairline-soft: #eef3f6;
+    /* Text ramp */
+    --text: #2b3c46;
+    --body: #3a5261;
+    --muted: #6b8a9e;
+    --faint: #a3b5bf;
+    --faint-2: #b7c6cf;
+    /* Primary action */
+    --primary: #4f7fb0;
+    --primary-hover: #436d99;
+    /* Radii + shadow */
+    --radius-block: 18px;
+    --radius-field: 10px;
+    --radius-chip: 8px;
+    --radius-pill: 20px;
+    --card-shadow: 0 1px 3px rgba(58,82,97,.05);
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: var(--font-sans);
+    margin: 0;
+    padding: 28px 32px 40px;
+    min-height: 100vh;
+    color: var(--body);
+    background:
+      radial-gradient(1300px 820px at 82% -14%, #fff 0%, transparent 54%),
+      linear-gradient(158deg,#eef4f7,#e3ebf0);
+    background-attachment: fixed;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  .page-eyebrow {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: .16em;
+    color: var(--faint);
+    margin: 0 0 6px 2px;
+  }
+  h1 {
+    font-family: var(--font-serif);
+    font-weight: 400;
+    font-size: 28px;
+    letter-spacing: -.01em;
+    color: var(--text);
+    margin: 0 0 6px 0;
+  }
+  p.desc {
+    font-family: var(--font-sans);
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.5;
+    margin: 0 0 22px 2px;
+    max-width: 70ch;
+  }
+
+  /* Layout */
+  .dashboard-grid { display: flex; flex-direction: column; gap: 20px; }
+  .dashboard-row { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 18px; }
+
+  /* Blocks = opaque white cards on the translucent page */
+  .dashboard-block {
+    background: var(--surface);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-block);
+    padding: 22px 24px;
+    min-height: 96px;
+    box-shadow: var(--card-shadow);
+  }
+  .dashboard-block h3 {
+    font-family: var(--font-serif);
+    font-weight: 500;
+    font-size: 18px;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--text);
+    margin: 0 0 14px 0;
+  }
+
+  /* Metric */
+  .metric-label {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: .13em;
+    color: var(--faint);
+    margin-bottom: 8px;
+  }
+  .metric-value {
+    font-family: var(--font-serif);
+    font-weight: 400;
+    font-size: 34px;
+    line-height: 1.1;
+    color: var(--text);
+  }
+  .metric-unit {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    color: var(--muted);
+    margin-left: 6px;
+  }
+
+  /* Table */
+  table { width: 100%; border-collapse: collapse; font-family: var(--font-sans); font-size: 12.5px; }
+  th, td { padding: 8px 12px; text-align: left; }
+  th {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: .11em;
+    color: #adbdc6;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--hairline);
+  }
+  th:first-child { border-top-left-radius: var(--radius-chip); }
+  th:last-child { border-top-right-radius: var(--radius-chip); }
+  td { color: var(--body); border-bottom: 1px solid var(--hairline-soft); }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr:hover td { background: #f6f9fb; }
+
+  /* Text block */
+  .block-body { font-family: var(--font-sans); color: var(--body); font-size: 13.5px; line-height: 1.5; }
+
+  /* Error block */
+  .block-error { background: #f3ece8; border-color: #e8d8d2; color: #9a6456; }
+  .block-error h3, .block-error .block-body { color: #9a6456; }
+
+  /* Footer */
+  .footer {
+    font-family: var(--font-mono);
+    color: var(--faint);
+    font-size: 10.5px;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    margin-top: 26px;
+  }
+
+  /* Controls (opaque white card) */
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px;
+    margin: 0 0 22px 0; padding: 18px 20px;
+    background: var(--surface); border: 1px solid var(--hairline);
+    border-radius: var(--radius-block); box-shadow: var(--card-shadow);
+  }
+  .control { display: flex; flex-direction: column; gap: 6px; }
+  .control span {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: .12em;
+    color: var(--muted);
+  }
+  .control select, .control input {
+    font-family: var(--font-sans);
+    font-size: 13px;
+    color: var(--body);
+    padding: 8px 10px;
+    background: var(--surface-2);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-field);
+    outline: none;
+    min-width: 150px;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .control select:focus, .control input:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(79,127,176,.15);
+  }
+  .controls button {
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 500;
+    padding: 9px 18px;
+    background: var(--primary);
+    color: #fff;
+    border: none;
+    border-radius: var(--radius-field);
+    cursor: pointer;
+    box-shadow: 0 2px 8px -2px rgba(79,127,176,.5);
+    transition: background .15s;
+  }
+  .controls button:hover { background: var(--primary-hover); }
+  .toolbar-link {
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--muted);
+    text-decoration: none;
+    margin-left: auto;
+    padding: 9px 4px;
+    transition: color .15s;
+  }
+  .toolbar-link:hover { color: var(--body); }
+
+  /* Per-chart PNG download (secondary chip button) */
+  .png-btn {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    margin-top: 10px;
+    padding: 5px 12px;
+    background: var(--surface-2);
+    color: var(--muted);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-chip);
+    cursor: pointer;
+    transition: background .15s, color .15s;
+  }
+  .png-btn:hover { background: #e9f0f4; color: var(--body); }
+
+  @media (max-width: 720px) {
+    body { padding: 20px 16px 32px; }
+    .dashboard-row { grid-template-columns: 1fr; }
+    .controls { padding: 14px; }
+  }
+</style>
+</head>
+<body>
+<p class="page-eyebrow">SE Engine · Dashboard</p>
+<h1>{{ title }}</h1>
+{% if description %}<p class="desc">{{ description }}</p>{% endif %}
+<form class="controls" onsubmit="return false;">
+  {% for c in controls %}
+    <label class="control">
+      <span>{{ c.name }}</span>
+      {% if c.control == 'dropdown' %}
+        <select data-pname="{{ c.name }}">
+          <option value="">(any)</option>
+          {% for opt in c.options %}
+            <option value="{{ opt }}"{% if opt|string == c.current|string %} selected{% endif %}>{{ opt }}</option>
+          {% endfor %}
+        </select>
+      {% elif c.control == 'date_range' %}
+        <input type="date" data-pname="{{ c.name }}" value="{{ c.current }}">
+      {% else %}
+        <input type="text" data-pname="{{ c.name }}" value="{{ c.current }}">
+      {% endif %}
+    </label>
+  {% endfor %}
+  {% if controls %}<button type="button" id="apply-params">Apply</button>{% endif %}
+  <a href="#" id="csv-link" class="toolbar-link">Download CSV</a>
+</form>
+<div class="dashboard-grid">
+{% for row in rows %}
+  <div class="dashboard-row" style="--n: {{ row.blocks|length }};">
+  {% for block in row.blocks %}
+    <div class="dashboard-block{% if block.error %} block-error{% endif %}" id="block-{{ block.id }}">
+      {% if block.title %}<h3>{{ block.title }}</h3>{% endif %}
+      <div class="block-body" data-block='{{ block | tojson }}'></div>
+    </div>
+  {% endfor %}
+  </div>
+{% endfor %}
+</div>
+<p class="footer">SE Engine dashboard · {{ block_count }} block{% if block_count != 1 %}s{% endif %}</p>
+<script src="{{ plotly_cdn_url }}"></script>
+<script>
+(function() {
+  // ── Cool Mist Plotly theme ─────────────────────────────────────────────
+  // Applied as a Plotly `template` (defaults only). The stored spec's explicit
+  // layout keys (title/height/width/axis titles/showlegend/barmode) still win,
+  // and any explicit trace color is left untouched.
+  var COOL_MIST_TEMPLATE = {
+    layout: {
+      colorway: ["#4f7fb0", "#3f9096", "#4f9a72", "#8f78ad", "#9a8a52", "#ab7d6b"],
+      paper_bgcolor: "#ffffff",
+      plot_bgcolor: "#ffffff",
+      font: { family: "'IBM Plex Sans', system-ui, sans-serif", color: "#3a5261", size: 12 },
+      title: { font: { family: "'Newsreader', Georgia, serif", color: "#2b3c46", size: 18 } },
+      margin: { l: 56, r: 24, t: 44, b: 48 },
+      xaxis: {
+        gridcolor: "#eef3f6", zerolinecolor: "#e0e9ee", linecolor: "#e4ecf1",
+        tickcolor: "#e4ecf1", ticklen: 4, automargin: true,
+        tickfont: { family: "'IBM Plex Mono', monospace", size: 10, color: "#b7c6cf" },
+        title: { font: { family: "'IBM Plex Sans', sans-serif", size: 11, color: "#6b8a9e" }, standoff: 8 }
+      },
+      yaxis: {
+        gridcolor: "#eef3f6", zerolinecolor: "#e0e9ee", linecolor: "#e4ecf1",
+        tickcolor: "#e4ecf1", ticklen: 4, automargin: true,
+        tickfont: { family: "'IBM Plex Mono', monospace", size: 10, color: "#b7c6cf" },
+        title: { font: { family: "'IBM Plex Sans', sans-serif", size: 11, color: "#6b8a9e" }, standoff: 8 }
+      },
+      legend: { font: { family: "'IBM Plex Sans', sans-serif", size: 11, color: "#3a5261" }, bgcolor: "rgba(0,0,0,0)", bordercolor: "rgba(0,0,0,0)" },
+      hoverlabel: { font: { family: "'IBM Plex Sans', sans-serif", size: 12, color: "#ffffff" }, bgcolor: "#2b3c46", bordercolor: "#2b3c46" },
+      colorscale: {
+        sequential: [[0, "#eef4f7"], [0.5, "#9fb8c8"], [1, "#4f7fb0"]],
+        sequentialminus: [[0, "#eef4f7"], [0.5, "#9fb8c8"], [1, "#4f7fb0"]]
+      }
+    }
+  };
+  function applyCoolMist(fig) {
+    fig = fig || { data: [], layout: {} };
+    fig.layout = fig.layout || {};
+    // Layout defaults; spec's explicit layout keys override the template.
+    if (fig.layout.template == null) fig.layout.template = COOL_MIST_TEMPLATE;
+    // Primary single-series line/area → mist line + soft fill, only if unset.
+    var data = fig.data || [];
+    if (data.length === 1) {
+      var t = data[0];
+      var type = t.type || "scatter";
+      var mode = typeof t.mode === "string" ? t.mode : "";
+      if (type === "scatter" && mode.indexOf("lines") !== -1) {
+        t.line = t.line || {};
+        if (t.line.color == null) t.line.color = "#5c7b8e";
+        if (t.line.width == null) t.line.width = 2.2;
+        t.marker = t.marker || {};
+        if (t.marker.color == null) t.marker.color = "#5c7b8e";
+        if (t.fill && t.fillcolor == null) t.fillcolor = "rgba(159,184,200,0.34)";
+      }
+    }
+    return fig;
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+  function fmtCompact(n) {
+    const a = Math.abs(n);
+    if (a >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
+    if (a >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, "") + "k";
+    return n;
+  }
+  function renderMetric(el, b) {
+    const v = b.value === null || b.value === undefined ? "—"
+      : (b.format === "compact" && typeof b.value === "number") ? fmtCompact(b.value)
+      : b.value;
+    el.innerHTML = `<div class="metric-label">${escapeHtml(b.label || "")}</div>
+                    <div class="metric-value">${escapeHtml(v)}${b.unit ? '<span class="metric-unit">' + escapeHtml(b.unit) + '</span>' : ''}</div>`;
+  }
+  function renderTable(el, b) {
+    const cols = b.columns || [];
+    const rows = b.rows || [];
+    let html = '<table><thead><tr>';
+    for (const c of cols) html += `<th>${escapeHtml(c)}</th>`;
+    html += '</tr></thead><tbody>';
+    for (const r of rows) {
+      html += '<tr>';
+      for (const c of cols) {
+        const v = r[c];
+        html += `<td>${v === null || v === undefined ? "" : escapeHtml(v)}</td>`;
+      }
+      html += '</tr>';
+    }
+    html += '</tbody></table>';
+    el.innerHTML = html;
+  }
+  function renderText(el, b) {
+    el.textContent = b.markdown || "";
+    el.style.whiteSpace = "pre-wrap";
+  }
+  function renderChart(el, b) {
+    if (!window.Plotly) {
+      el.textContent = "(plotly failed to load)";
+      return;
+    }
+    const fig = applyCoolMist(b.figure || { data: [], layout: {} });
+    Plotly.newPlot(el, fig.data, fig.layout, { responsive: true, displayModeBar: false }).then(function (gd) {
+      const btn = document.createElement("button");
+      btn.textContent = "PNG";
+      btn.className = "png-btn";
+      btn.addEventListener("click", function () {
+        Plotly.toImage(gd, { format: "png", width: gd.clientWidth || 800, height: 400 }).then(function (dataUrl) {
+          const a = document.createElement("a");
+          a.href = dataUrl;
+          a.download = "chart-" + (b.id || "0") + ".png";
+          a.click();
+        });
+      });
+      el.parentNode.appendChild(btn);
+    });
+  }
+  // Apply param controls: merge into the current query string and reload.
+  const applyBtn = document.getElementById("apply-params");
+  if (applyBtn) {
+    applyBtn.addEventListener("click", function () {
+      const params = new URLSearchParams(window.location.search);
+      document.querySelectorAll("[data-pname]").forEach(function (el) {
+        const key = "p_" + el.dataset.pname;
+        if (el.value === "" || el.value == null) params.delete(key);
+        else params.set(key, el.value);
+      });
+      window.location.search = params.toString();
+    });
+  }
+  // CSV link carries the current query (token + active params) plus format=csv.
+  const csvLink = document.getElementById("csv-link");
+  if (csvLink) {
+    const p = new URLSearchParams(window.location.search);
+    p.set("format", "csv");
+    csvLink.setAttribute("href", window.location.pathname + "/data?" + p.toString());
+  }
+  document.querySelectorAll(".block-body").forEach(function (el) {
+    let b;
+    try { b = JSON.parse(el.dataset.block); }
+    catch (e) { el.textContent = "(bad block payload)"; return; }
+    if (b.error) {
+      el.textContent = "Error: " + b.error;
+      return;
+    }
+    switch (b.type) {
+      case "chart": renderChart(el, b); break;
+      case "metric": renderMetric(el, b); break;
+      case "table": renderTable(el, b); break;
+      case "text": renderText(el, b); break;
+      default: el.textContent = "(unknown block type)";
+    }
+  });
+})();
+</script>
+</body>
+</html>

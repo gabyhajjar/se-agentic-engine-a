@@ -1,0 +1,57 @@
+# Engine 7 — Vertical Knowledge & Industry Architecture
+# Curates the vertical taxonomy; use-case cards join demos (4) and reference
+# accounts (sav_id), which is how vertical influence on pipeline is measured.
+engine: "7-vertical-knowledge"
+workbook: "Vertical_Knowledge.xlsx"
+output_dir: "pilots/engine7-vertical"
+sharepoint_path: null
+
+tables:
+  - internal_name: vertical_packs
+    sheet_name: Vertical_Packs
+    description: "Sector 'walk-in story' packs: business drivers → architecture → operations."
+    pk_column: pack_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: pack_id,              source_header: "Pack ID",        sql_type: BIGINT, nullable: false}
+      - {name: vertical,             source_header: "Vertical",       sql_type: TEXT,   nullable: false, taxonomy: vertical}
+      - {name: title,                source_header: "Title",          sql_type: TEXT,   nullable: false}
+      - {name: business_drivers,     source_header: "Business Drivers", sql_type: TEXT, nullable: false}
+      - {name: architecture_patterns, source_header: "Architecture Patterns", sql_type: TEXT, nullable: false}
+      - {name: operational_notes,    source_header: "Operational Notes", sql_type: TEXT, nullable: true}
+      - {name: owner_email,          source_header: "Owner",          sql_type: TEXT,   nullable: false, key: person_email}
+      - {name: last_updated,         source_header: "Last Updated",   sql_type: DATE,   nullable: false}
+      - {name: status,               source_header: "Status",         sql_type: TEXT,   nullable: false, taxonomy: pack_status}
+
+  - internal_name: use_case_cards
+    sheet_name: Use_Case_Cards
+    description: "Per-vertical use cases with value stories, demo links, and reference accounts."
+    pk_column: card_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: card_id,          source_header: "Card ID",        sql_type: BIGINT, nullable: false}
+      - {name: vertical,         source_header: "Vertical",       sql_type: TEXT,   nullable: false, taxonomy: vertical}
+      - {name: use_case,         source_header: "Use Case",       sql_type: TEXT,   nullable: false}
+      - {name: value_story,      source_header: "Value Story",    sql_type: TEXT,   nullable: false}
+      - {name: be_tags,          source_header: "BE Tags",        sql_type: TEXT,   nullable: true,  taxonomy: be_tag, multi_value: true}
+      - {name: demo_asset_id,    source_header: "Demo Asset",     sql_type: TEXT,   nullable: true,  key: asset_id}
+      - {name: reference_sav_id, source_header: "Reference SAV",  sql_type: TEXT,   nullable: true,  key: sav_id}
+      - {name: pack_id,          source_header: "Pack ID",        sql_type: BIGINT, nullable: true,  ref: vertical_packs.pack_id}
+      - {name: owner_email,      source_header: "Owner",          sql_type: TEXT,   nullable: false, key: person_email}
+
+  - internal_name: pack_usage
+    sheet_name: Pack_Usage
+    description: "Where vertical knowledge actually got used — 'packs used in pursuits and workshops' plus pipeline influence, measured."
+    pk_column: usage_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: usage_id,      source_header: "Usage ID",      sql_type: BIGINT, nullable: false}
+      - {name: used_date,     source_header: "Used Date",     sql_type: DATE,   nullable: false}
+      - {name: pack_id,       source_header: "Pack ID",       sql_type: BIGINT, nullable: false, ref: vertical_packs.pack_id}
+      - {name: card_id,       source_header: "Card ID",       sql_type: BIGINT, nullable: true,  ref: use_case_cards.card_id}
+      - {name: used_by_email, source_header: "Used By",       sql_type: TEXT,   nullable: false, key: person_email}
+      - {name: context,       source_header: "Context",       sql_type: TEXT,   nullable: false, taxonomy: pack_usage_context}
+      - {name: sav_id,        source_header: "SAV ID",        sql_type: TEXT,   nullable: true,  key: sav_id}
+      - {name: deal_id,       source_header: "Deal ID",       sql_type: TEXT,   nullable: true,  key: deal_id}
+      - {name: idea_id,       source_header: "Idea ID",       sql_type: BIGINT, nullable: true,  ref: funnel_creation.idea_id}
+      - {name: outcome_note,  source_header: "Outcome Note",  sql_type: TEXT,   nullable: true}

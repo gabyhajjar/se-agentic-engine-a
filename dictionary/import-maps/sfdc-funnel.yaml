@@ -1,0 +1,63 @@
+# Import map: raw SFDC opportunity report (manual export) → data.funnel
+# Contract for build item P8-3. A human downloads the SFDC report as .xlsx and
+# drops it in the SharePoint import folder; the platform maps headers, rewrites
+# values, stamps sfdc_last_refresh, and upserts into `funnel` keyed on deal_id.
+import: sfdc_funnel
+target_table: funnel
+source:
+  drop_folder: "Imports/SFDC/"          # relative to the SE Engine SharePoint root
+  filename_glob: "sfdc_funnel_*.xlsx"   # e.g. sfdc_funnel_2026-07-03.xlsx
+  sheet: first                          # SFDC report exports carry one sheet
+
+# Raw report header → funnel internal column
+header_map:
+  "Opportunity ID": deal_id
+  "Opportunity Name": opportunity_name
+  "Account Name": account_name
+  "SAV ID": sav_id
+  "Stage": stage
+  "Forecast Category": forecast_category
+  "Amount (converted)": amount_usd
+  "Close Date": close_date
+  "Fiscal Period": fiscal_quarter
+  "Opportunity Owner": am_email
+  "Pre-Sales Engineer": se_email
+  "Technology Group": be_tags
+  "Partner Account": partner_names
+
+# Raw cell value → taxonomy slug. For multi-value columns whose transform is
+# slugify_multi, these are TOKEN-level maps (unmapped tokens fall back to
+# slugify); for single-value columns an unmapped value quarantines the row.
+value_maps:
+  stage:
+    "1 - Prospect": 1_prospect
+    "2 - Qualification": 2_qualification
+    "3 - Proposal": 3_proposal
+    "4 - Negotiation": 4_negotiation
+    "5 - Closed Won": 5_closed_won
+    "6 - Closed Lost": 6_closed_lost
+  forecast_category:
+    "Pipeline": pipeline
+    "Upside": upside
+    "Best Case": upside
+    "Commit": commit
+    "Closed": closed
+  be_tags:
+    "Internet of Things": iot_industrial
+
+transforms:
+  fiscal_quarter: "sfdc_fiscal_period"   # "FY2026 Q4" → "FY26Q4"
+  am_email: "lowercase"
+  se_email: "lowercase"
+  be_tags: "slugify_multi"               # "Security; Data Center" → "security; data_center"
+
+defaults:
+  sfdc_last_refresh: "{import_date}"     # date the file was dropped
+  # vertical / source_creation_idea_id / notes are curated by humans in the
+  # master workbook and PRESERVED on upsert (import never overwrites them).
+preserve_on_upsert: [vertical, source_creation_idea_id, notes]
+
+behavior:
+  match_on: deal_id
+  unmatched_db_rows: keep               # deals absent from a newer export are kept, flagged stale by rules
+  row_validation: dictionary            # P8-1 conformance checks; invalid rows quarantined + reported

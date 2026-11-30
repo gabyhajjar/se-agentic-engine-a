@@ -1,0 +1,106 @@
+[project]
+name = "se-engine"
+version = "0.1.0"
+description = "SE Engine shared package: secure_query, authz, audit, tokens, config, errors. Single home for cross-service logic (see architecture-redesign/02-shared-package.md)."
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    # Pinned below 2.1 (2026-11-20): 2.1 made greenlet optional (breaks the async
+    # engine) and switched the default postgresql:// driver to psycopg v3
+    # (breaks the alembic migrate role, which has psycopg2-binary).
+    "sqlalchemy[asyncio]>=2.0,<2.1",
+    "asyncpg>=0.29",
+    "redis>=5.1",
+    "structlog>=24.4",
+    "itsdangerous>=2.2",
+    # circuit + sharepoint modules (P1 fold) call CIRCUIT / MS Graph over httpx
+    # and export Prometheus metrics. They use httpx directly (not the openai or
+    # msgraph SDKs), so those SDKs are intentionally not dependencies here.
+    "httpx>=0.27",
+    "prometheus-client>=0.21",
+    # sync modules (P2 fold): the ingester parser reads workbooks with openpyxl,
+    # the detector poller mints request ids with python-ulid.
+    "openpyxl>=3.1",
+    "python-ulid>=3.0",
+    # se_engine.dictionary (P8-1): parses the dictionary/ YAML pack (structure
+    # rules for ingest validation + the taxonomy/SLA seed).
+    "pyyaml>=6.0",
+    # se_engine.worker (P2.B2): the single supervisor process is a uvicorn/FastAPI
+    # app whose lifespan starts the orchestrator + sync consumers + dashboard sweep
+    # and serves the internal HTTP surface (/healthz, /metrics, /internal/*). This
+    # IS the "se_engine.worker entrypoint" the earlier framework-free note deferred
+    # to, so FastAPI + uvicorn now belong to the package.
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    # se_engine.dashboards render process (P2.C2 fold of dashboard-service): the
+    # pure app_ro renderer builds Plotly figure JSON and renders the HTML chrome
+    # with Jinja. Charts draw client-side from the Plotly CDN, but plotly is kept
+    # a dependency for parity with the retired dashboard-service package.
+    "plotly>=5.24",
+    "jinja2>=3.1",
+    # se_engine.admin (P2.C1 fold of admin-portal): the app_admin JSON API verifies
+    # portal login passwords with bcrypt.
+    "bcrypt>=4.0",
+    # se_engine.adapter (P2 final fold of bot-adapter): the ONLY Webex SDK caller,
+    # per the stack conventions. The current recv/send path uses httpx directly
+    # (polling MVP), so the SDK is declared here for the shared image but not yet
+    # imported; it lands when the recv loop switches to the websocket/webhook path.
+    "webexpythonsdk>=2.0",
+    # se_engine.telemetry (tracing demo, 2026-11-19): hand-written spans, the
+    # Redis-stream traceparent propagation and the GenAI spans/metrics use the
+    # OpenTelemetry API ONLY. Without an SDK (or with OTEL_SDK_DISABLED=true)
+    # every call is a no-op. The SDK + exporters + zero-code instrumentations
+    # come from the `otel` extra below, installed in the image.
+    "opentelemetry-api>=1.45.2",
+]
+
+[project.optional-dependencies]
+# Zero-code tracing (Traces explainer §3.1.2): Splunk's distribution of the
+# OpenTelemetry Python agent + the instrumentations for the building blocks SE
+# Engine uses. Started with `opentelemetry-instrument python -m se_engine.<role>`
+# (compose). Versions pinned together: instrumentations must match the SDK.
+otel = [
+    "splunk-opentelemetry==2.14.0",
+    "opentelemetry-instrumentation-fastapi==0.66b2",
+    "opentelemetry-instrumentation-httpx==0.66b2",
+    "opentelemetry-instrumentation-asyncpg==0.66b2",
+    "opentelemetry-instrumentation-redis==0.66b2",
+    "opentelemetry-instrumentation-logging==0.66b2",
+]
+dev = [
+    "opentelemetry-sdk>=1.27",
+    "pytest>=8.3",
+    "pytest-asyncio>=0.24",
+    "fakeredis>=2.26",
+    "respx>=0.21",
+    "ruff>=0.7",
+    "mypy>=1.13",
+]
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+# The dashboard render process ships its Jinja HTML chrome inside the package so
+# the wheel-built shared image can find it (routes.py loads it __file__-relative).
+"se_engine.dashboards" = ["templates/*.html", "static/*.js", "static/*.css"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+packages = ["se_engine"]
+mypy_path = "src"

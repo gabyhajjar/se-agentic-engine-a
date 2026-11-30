@@ -1,0 +1,24 @@
+# Secrets. The real .env never leaves the machine it was made on.
+.env*
+!.env.example
+
+# SharePoint identifiers are secrets here, not source.
+sharepoint-ids.json
+pilot-registry.filled.sql
+
+__pycache__/
+*.py[cod]
+build/
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+node_modules/
+*.tsbuildinfo
+services/admin-portal/ui/dist/
+services/admin-portal/ui/.vite/
+pilots/anchor.json
+.DS_Store
+.idea/
+.vscode/

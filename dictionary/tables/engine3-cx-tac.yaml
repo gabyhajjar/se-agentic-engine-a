@@ -1,0 +1,121 @@
+# Engine 3 — CX Handover & TAC Escalation Governance
+# One SharePoint workbook, three registered sheets → three data.* tables.
+# Requires multi-sheet registry support (build item P8-2).
+engine: "3-cx-tac-governance"
+workbook: "CX_TAC_Governance.xlsx"
+output_dir: "pilots/engine3-cx-tac"
+sharepoint_path: null          # set at registration (Phase C)
+
+tables:
+  - internal_name: tac_cases
+    sheet_name: TAC_Cases
+    description: "Country-wide critical TAC tracker. last_update_date is the stall clock the rules engine watches."
+    pk_column: case_id
+    pk_strategy: natural
+    columns:
+      - {name: case_id,                source_header: "TAC Case #",       sql_type: TEXT,    nullable: false, key: case_id}
+      - {name: opened_date,            source_header: "Opened",           sql_type: DATE,    nullable: false}
+      - {name: sav_id,                 source_header: "SAV ID",           sql_type: TEXT,    nullable: false, key: sav_id}
+      - {name: account_name,           source_header: "Account Name",     sql_type: TEXT,    nullable: false}
+      - {name: title,                  source_header: "Case Title",       sql_type: TEXT,    nullable: false}
+      - {name: category,               source_header: "Category",         sql_type: TEXT,    nullable: false, taxonomy: tac_category}
+      - {name: severity,               source_header: "Severity",         sql_type: TEXT,    nullable: false, taxonomy: severity}
+      - {name: status,                 source_header: "Status",           sql_type: TEXT,    nullable: false, taxonomy: case_status}
+      - {name: owner_email,            source_header: "SE Owner",         sql_type: TEXT,    nullable: false, key: person_email}
+      - {name: next_action,            source_header: "Next Action",      sql_type: TEXT,    nullable: false}
+      - {name: next_action_owner_email, source_header: "Next Action Owner", sql_type: TEXT,  nullable: true,  key: person_email}
+      - {name: next_action_due,        source_header: "Next Action Due",  sql_type: DATE,    nullable: true}
+      - {name: partner_name,           source_header: "Partner",          sql_type: TEXT,    nullable: true}   # the brief's "partner parameter"; feeds Engine 2
+      - {name: deal_id,                source_header: "Linked Deal ID",   sql_type: TEXT,    nullable: true,  key: deal_id}
+      - {name: last_update_date,       source_header: "Last Update",      sql_type: DATE,    nullable: false}
+      - {name: escalated,              source_header: "Escalated",        sql_type: BOOLEAN, nullable: false}
+      - {name: escalation_path,        source_header: "Escalation Path",  sql_type: TEXT,    nullable: true}
+      - {name: notes,                  source_header: "Notes",            sql_type: TEXT,    nullable: true}
+      # Daily Brief demo (2026-07-20), appended last (seed-drift rule):
+      #   cc_emails      — people copied on case comms (chat 'add BEs to cc').
+      #   severity_since — when the CURRENT severity took effect (hour scale:
+      #                    'escalated to P1 12 hours ago').
+      #   status_since   — when the CURRENT status took effect (hour scale:
+      #                    'Cisco Pending for the last 10 hours').
+      - {name: cc_emails,              source_header: "CC List",          sql_type: TEXT,    nullable: true, key: person_email, multi_value: true}
+      - {name: severity_since,         source_header: "Severity Since",   sql_type: TIMESTAMPTZ, nullable: true}
+      - {name: status_since,           source_header: "Status Since",     sql_type: TIMESTAMPTZ, nullable: true}
+
+  - internal_name: cx_engagements
+    sheet_name: CX_Engagements
+    description: "CX engagement governance: intake gate, RACI-lite owners, blockers, next actions."
+    pk_column: engagement_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: engagement_id,             source_header: "Engagement ID",     sql_type: BIGINT,  nullable: false}
+      - {name: sav_id,                    source_header: "SAV ID",            sql_type: TEXT,    nullable: false, key: sav_id}
+      - {name: account_name,              source_header: "Account Name",      sql_type: TEXT,    nullable: false}
+      - {name: engagement_name,           source_header: "Engagement",        sql_type: TEXT,    nullable: false}
+      - {name: engagement_type,           source_header: "Type",              sql_type: TEXT,    nullable: false, taxonomy: cx_engagement_type}
+      - {name: status,                    source_header: "Status",            sql_type: TEXT,    nullable: false, taxonomy: cx_status}
+      - {name: intake_checklist_complete, source_header: "Intake Complete",   sql_type: BOOLEAN, nullable: false}
+      - {name: ready_for_delivery,        source_header: "Ready for Delivery", sql_type: BOOLEAN, nullable: false}
+      - {name: owner_cx_email,            source_header: "CX Owner",          sql_type: TEXT,    nullable: true,  key: person_email}
+      - {name: owner_se_email,            source_header: "SE Owner",          sql_type: TEXT,    nullable: false, key: person_email}
+      - {name: owner_am_email,            source_header: "AM Owner",          sql_type: TEXT,    nullable: true,  key: person_email}
+      - {name: blockers,                  source_header: "Blockers",          sql_type: TEXT,    nullable: true}
+      - {name: next_action,               source_header: "Next Action",       sql_type: TEXT,    nullable: false}
+      - {name: next_action_due,           source_header: "Next Action Due",   sql_type: DATE,    nullable: true}
+      - {name: start_date,                source_header: "Start Date",        sql_type: DATE,    nullable: true}
+      - {name: target_end_date,           source_header: "Target End",        sql_type: DATE,    nullable: true}
+      - {name: last_update_date,          source_header: "Last Update",       sql_type: DATE,    nullable: false}
+      - {name: notes,                     source_header: "Notes",             sql_type: TEXT,    nullable: true}
+
+  - internal_name: prevention_patterns
+    sheet_name: Prevention_Patterns
+    description: "Short 'detect early / prevent' notes distilled from recurring issues. First RAGaaS collection candidate."
+    pk_column: pattern_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: pattern_id,       source_header: "Pattern ID",          sql_type: BIGINT, nullable: false}
+      - {name: title,            source_header: "Title",               sql_type: TEXT,   nullable: false}
+      - {name: symptom,          source_header: "Symptom",             sql_type: TEXT,   nullable: false}
+      - {name: early_signal,     source_header: "Detect-Early Signal", sql_type: TEXT,   nullable: false}
+      - {name: prevention_note,  source_header: "Prevention",          sql_type: TEXT,   nullable: false}
+      - {name: category,         source_header: "Category",            sql_type: TEXT,   nullable: true,  taxonomy: tac_category}
+      - {name: be_tags,          source_header: "BE Tags",             sql_type: TEXT,   nullable: true,  taxonomy: be_tag, multi_value: true}
+      - {name: related_case_ids, source_header: "Related Cases",       sql_type: TEXT,   nullable: true,  multi_value: true}
+      - {name: author_email,     source_header: "Author",              sql_type: TEXT,   nullable: false, key: person_email}
+      - {name: added_date,       source_header: "Added",               sql_type: DATE,   nullable: false}
+    # P8-7: first RAGaaS collection. Seeds app.ragaas_flags (seed → DB → portal);
+    # publishing stays off until features.ragaas_ingest_enabled is switched on.
+    ragaas:
+      collection: prevention_patterns
+      title_template: "{title}"
+      doc_template: |
+        # {title}
+
+        Symptom: {symptom}
+        Detect-early signal: {early_signal}
+        Prevention: {prevention_note}
+        Category: {category} · BE tags: {be_tags}
+      description_template: "Prevention pattern {pattern_id} ({category})"
+      accesslevel: [se, am, be_lead, cx_lead, se_manager]
+      doctype: prevention_pattern
+
+  - internal_name: handoffs
+    sheet_name: Handoffs
+    description: "The handoff record itself — criteria, two owners, accept/reject/rework outcome; the 'what ready-for-delivery means' gate and the SE-time-regained measure."
+    pk_column: handoff_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: handoff_id,       source_header: "Handoff ID",       sql_type: BIGINT,  nullable: false}
+      - {name: requested_date,   source_header: "Requested",        sql_type: DATE,    nullable: false}
+      - {name: sav_id,           source_header: "SAV ID",           sql_type: TEXT,    nullable: false, key: sav_id}
+      - {name: account_name,     source_header: "Account Name",     sql_type: TEXT,    nullable: false}
+      - {name: deal_id,          source_header: "Linked Deal ID",   sql_type: TEXT,    nullable: true,  key: deal_id}
+      - {name: engagement_id,    source_header: "Engagement ID",    sql_type: BIGINT,  nullable: true,  ref: cx_engagements.engagement_id}
+      - {name: handoff_type,     source_header: "Handoff Type",     sql_type: TEXT,    nullable: false, taxonomy: handoff_type}
+      - {name: from_owner_email, source_header: "From Owner",       sql_type: TEXT,    nullable: false, key: person_email}
+      - {name: to_owner_email,   source_header: "To Owner",         sql_type: TEXT,    nullable: false, key: person_email}
+      - {name: criteria_summary, source_header: "Criteria Summary", sql_type: TEXT,    nullable: false}
+      - {name: criteria_met,     source_header: "Criteria Met",     sql_type: BOOLEAN, nullable: false}
+      - {name: status,           source_header: "Status",           sql_type: TEXT,    nullable: false, taxonomy: handoff_status}
+      - {name: decided_date,     source_header: "Decided",          sql_type: DATE,    nullable: true}
+      - {name: rejection_reason, source_header: "Rejection Reason", sql_type: TEXT,    nullable: true}
+      - {name: notes,            source_header: "Notes",            sql_type: TEXT,    nullable: true}

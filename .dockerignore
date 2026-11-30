@@ -1,0 +1,11 @@
+.git
+.gitignore
+.env*
+AGENTS.md
+**/__pycache__
+**/*.pyc
+**/*.egg-info
+**/build
+**/.venv
+**/node_modules
+services/admin-portal/ui/dist

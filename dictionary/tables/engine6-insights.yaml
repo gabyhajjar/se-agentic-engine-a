@@ -1,0 +1,64 @@
+# Engine 6 — Market Visibility & Insights Hub
+# Joins events (source of signals), assets (competitive cards refreshed from
+# insights), and verticals. No canonical key minted here.
+engine: "6-market-insights"
+workbook: "Market_Insights.xlsx"
+output_dir: "pilots/engine6-insights"
+sharepoint_path: null
+
+tables:
+  - internal_name: insights
+    sheet_name: Insights
+    description: "Curated market/competitive/technology/regulatory signals with a practical 'so what'."
+    pk_column: insight_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: insight_id,        source_header: "Insight ID",   sql_type: BIGINT, nullable: false}
+      - {name: logged_date,       source_header: "Logged",       sql_type: DATE,   nullable: false}
+      - {name: insight_type,      source_header: "Type",         sql_type: TEXT,   nullable: false, taxonomy: insight_type}
+      - {name: verticals,         source_header: "Verticals",    sql_type: TEXT,   nullable: true,  taxonomy: vertical, multi_value: true}
+      - {name: source_ref,        source_header: "Source",       sql_type: TEXT,   nullable: true}
+      - {name: summary,           source_header: "Summary",      sql_type: TEXT,   nullable: false}
+      - {name: so_what,           source_header: "So What",      sql_type: TEXT,   nullable: false}
+      - {name: curator_email,     source_header: "Curator",      sql_type: TEXT,   nullable: false, key: person_email}
+      - {name: status,            source_header: "Status",       sql_type: TEXT,   nullable: false, taxonomy: insight_status}
+      - {name: related_event_id,  source_header: "Related Event", sql_type: TEXT,  nullable: true,  key: event_id}
+      - {name: related_asset_id,  source_header: "Related Asset", sql_type: TEXT,  nullable: true,  key: asset_id}
+
+  - internal_name: publications
+    sheet_name: Publications
+    description: "The publishing rhythm — what went out, where, from which insight/event."
+    pk_column: publication_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: publication_id,     source_header: "Publication ID", sql_type: BIGINT, nullable: false}
+      - {name: publish_date,       source_header: "Published",      sql_type: DATE,   nullable: false}
+      - {name: channel,            source_header: "Channel",        sql_type: TEXT,   nullable: false, taxonomy: pub_channel}
+      - {name: title,              source_header: "Title",          sql_type: TEXT,   nullable: false}
+      - {name: audience,           source_header: "Audience",       sql_type: TEXT,   nullable: false, taxonomy: audience}
+      - {name: author_email,       source_header: "Author",         sql_type: TEXT,   nullable: false, key: person_email}
+      - {name: related_insight_id, source_header: "Related Insight", sql_type: BIGINT, nullable: true, ref: insights.insight_id}
+      - {name: related_event_id,   source_header: "Related Event",  sql_type: TEXT,   nullable: true,  key: event_id}
+      - {name: campaign_id,        source_header: "Campaign ID",    sql_type: BIGINT, nullable: true,  ref: campaigns.campaign_id}
+      # Daily Brief demo (2026-07-20): where the story lives, so the bot can
+      # send a clickable link. Appended last (seed-drift rule).
+      - {name: url,                source_header: "Link",           sql_type: TEXT,   nullable: true}
+
+  - internal_name: campaigns
+    sheet_name: Campaigns
+    description: "Webinar/campaign series with lifecycle and cadence — the publishing rhythm made measurable."
+    pk_column: campaign_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: campaign_id,      source_header: "Campaign ID",      sql_type: BIGINT, nullable: false}
+      - {name: campaign_name,    source_header: "Campaign Name",    sql_type: TEXT,   nullable: false}
+      - {name: campaign_type,    source_header: "Type",             sql_type: TEXT,   nullable: false, taxonomy: campaign_type}
+      - {name: target_verticals, source_header: "Target Verticals", sql_type: TEXT,   nullable: true,  taxonomy: vertical, multi_value: true}
+      - {name: target_audience,  source_header: "Target Audience",  sql_type: TEXT,   nullable: false, taxonomy: audience}
+      - {name: start_date,       source_header: "Start Date",       sql_type: DATE,   nullable: false}
+      - {name: end_date,         source_header: "End Date",         sql_type: DATE,   nullable: true}
+      - {name: cadence,          source_header: "Cadence",          sql_type: TEXT,   nullable: false, taxonomy: meeting_cadence}
+      - {name: owner_email,      source_header: "Owner",            sql_type: TEXT,   nullable: false, key: person_email}
+      - {name: related_event_id, source_header: "Related Event",    sql_type: TEXT,   nullable: true,  key: event_id}
+      - {name: status,           source_header: "Status",           sql_type: TEXT,   nullable: false, taxonomy: campaign_status}
+      - {name: outcome_summary,  source_header: "Outcome Summary",  sql_type: TEXT,   nullable: true}

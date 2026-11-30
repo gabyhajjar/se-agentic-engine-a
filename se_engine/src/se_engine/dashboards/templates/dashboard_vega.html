@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ title }}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap">
+<link rel="stylesheet" href="{{ static_base }}/ag-grid.min.css">
+<link rel="stylesheet" href="{{ static_base }}/ag-theme-quartz.min.css">
+<style>
+  :root {
+    --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif;
+    --font-serif: 'Newsreader', Georgia, 'Times New Roman', serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    --surface: #ffffff;
+    --surface-2: #f2f6f8;
+    --hairline: #e4ecf1;
+    --hairline-soft: #eef3f6;
+    --text: #2b3c46;
+    --body: #3a5261;
+    --muted: #6b8a9e;
+    --faint: #a3b5bf;
+    --faint-2: #b7c6cf;
+    --primary: #4f7fb0;
+    --primary-hover: #436d99;
+    --radius-block: 18px;
+    --radius-field: 10px;
+    --radius-chip: 8px;
+    --card-shadow: 0 1px 3px rgba(58,82,97,.05);
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: var(--font-sans);
+    margin: 0;
+    padding: 28px 32px 40px;
+    min-height: 100vh;
+    color: var(--body);
+    background:
+      radial-gradient(1300px 820px at 82% -14%, #fff 0%, transparent 54%),
+      linear-gradient(158deg,#eef4f7,#e3ebf0);
+    background-attachment: fixed;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  .page-eyebrow {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: .16em;
+    color: var(--faint);
+    margin: 0 0 6px 2px;
+  }
+  h1 { font-family: var(--font-serif); font-weight: 400; font-size: 28px; letter-spacing: -.01em; color: var(--text); margin: 0 0 6px 0; }
+  p.desc { color: var(--muted); font-size: 14px; line-height: 1.5; margin: 0 0 22px 2px; max-width: 70ch; }
+
+  /* Span-aware grid: a row's column count = sum of its blocks' spans. */
+  .dashboard-grid { display: flex; flex-direction: column; gap: 20px; }
+  .dashboard-row { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 18px; }
+  .dashboard-block {
+    position: relative;
+    background: var(--surface);
+    border: 1px solid var(--hairline);
+    border-radius: var(--radius-block);
+    padding: 22px 24px;
+    min-height: 96px;
+    box-shadow: var(--card-shadow);
+  }
+  .dashboard-block.tall .vega-holder { min-height: 560px; }
+  .dashboard-block h3 { font-family: var(--font-serif); font-weight: 500; font-size: 18px; color: var(--text); margin: 0 0 14px 0; padding-right: 30px; }
+  .vega-holder { width: 100%; }
+  .vega-holder .vega-embed { width: 100%; }
+
+  /* Expand affordance */
+  .expand-btn {
+    position: absolute; top: 14px; right: 14px;
+    width: 26px; height: 26px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; color: var(--faint);
+    background: var(--surface-2); border: 1px solid var(--hairline);
+    border-radius: var(--radius-chip); cursor: pointer;
+    transition: color .15s, background .15s;
+  }
+  .expand-btn:hover { color: var(--body); background: #e9f0f4; }
+
+  .drill-hint {
+    font-family: var(--font-mono); font-size: 9.5px; letter-spacing: .08em;
+    text-transform: uppercase; color: var(--faint-2); margin-top: 8px;
+  }
+
+  /* Metric */
+  .metric-label { font-family: var(--font-mono); font-size: 10px; text-transform: uppercase; letter-spacing: .13em; color: var(--faint); margin-bottom: 8px; }
+  .metric-value { font-family: var(--font-serif); font-size: 34px; line-height: 1.1; color: var(--text); }
+  .metric-unit { font-family: var(--font-mono); font-size: 14px; color: var(--muted); margin-left: 6px; }
+  .metric-click { cursor: pointer; }
+  .metric-click:hover .metric-value { color: var(--primary); }
+
+  /* Grids */
+  .grid-holder { width: 100%; height: 340px; }
+  .ag-theme-quartz {
+    --ag-font-family: var(--font-sans);
+    --ag-font-size: 12.5px;
+    --ag-header-background-color: var(--surface-2);
+    --ag-border-color: var(--hairline);
+    --ag-row-hover-color: #f6f9fb;
+    --ag-header-foreground-color: #7d919d;
+  }
+
+  .block-body { color: var(--body); font-size: 13.5px; line-height: 1.5; }
+  .block-error { background: #f3ece8; border-color: #e8d8d2; color: #9a6456; }
+  .block-error h3, .block-error .block-body { color: #9a6456; }
+  .footer { font-family: var(--font-mono); color: var(--faint); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; margin-top: 26px; }
+
+  /* Controls */
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px;
+    margin: 0 0 22px 0; padding: 18px 20px;
+    background: var(--surface); border: 1px solid var(--hairline);
+    border-radius: var(--radius-block); box-shadow: var(--card-shadow);
+  }
+  .control { display: flex; flex-direction: column; gap: 6px; }
+  .control span { font-family: var(--font-mono); font-size: 10px; text-transform: uppercase; letter-spacing: .12em; color: var(--muted); }
+  .control select, .control input {
+    font-family: var(--font-sans); font-size: 13px; color: var(--body);
+    padding: 8px 10px; background: var(--surface-2);
+    border: 1px solid var(--hairline); border-radius: var(--radius-field);
+    outline: none; min-width: 150px; transition: border-color .15s, box-shadow .15s;
+  }
+  .control select:focus, .control input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(79,127,176,.15); }
+  .controls button {
+    font-family: var(--font-sans); font-size: 13px; font-weight: 500;
+    padding: 9px 18px; background: var(--primary); color: #fff; border: none;
+    border-radius: var(--radius-field); cursor: pointer;
+    box-shadow: 0 2px 8px -2px rgba(79,127,176,.5); transition: background .15s;
+  }
+  .controls button:hover { background: var(--primary-hover); }
+  .toolbar-link { font-size: 12.5px; font-weight: 500; color: var(--muted); text-decoration: none; margin-left: auto; padding: 9px 4px; }
+  .toolbar-link:hover { color: var(--body); }
+
+  /* Modal overlay (expand + drill) */
+  .modal-overlay {
+    position: fixed; inset: 0; z-index: 50;
+    background: rgba(43,60,70,.45);
+    display: none; align-items: center; justify-content: center;
+    padding: 4vh 4vw;
+  }
+  .modal-overlay.open { display: flex; }
+  .modal {
+    background: var(--surface); border-radius: var(--radius-block);
+    width: min(1200px, 100%); max-height: 92vh;
+    display: flex; flex-direction: column;
+    box-shadow: 0 18px 60px -12px rgba(43,60,70,.4);
+  }
+  .modal-head {
+    display: flex; align-items: baseline; gap: 12px;
+    padding: 20px 26px 12px; border-bottom: 1px solid var(--hairline);
+  }
+  .modal-head h2 { font-family: var(--font-serif); font-weight: 500; font-size: 21px; color: var(--text); margin: 0; }
+  .modal-crumb { font-family: var(--font-mono); font-size: 11px; color: var(--muted); }
+  .modal-close {
+    margin-left: auto; width: 30px; height: 30px; border-radius: var(--radius-chip);
+    background: var(--surface-2); border: 1px solid var(--hairline);
+    color: var(--muted); font-size: 15px; cursor: pointer;
+  }
+  .modal-close:hover { color: var(--body); background: #e9f0f4; }
+  .modal-body { padding: 20px 26px 26px; overflow: auto; flex: 1; }
+  .modal-body .vega-holder { min-height: 58vh; }
+  .modal-grid { height: 62vh; }
+  .modal-actions { display: flex; gap: 10px; padding: 0 26px 20px; }
+  .chip-btn {
+    font-family: var(--font-mono); font-size: 10px; letter-spacing: .08em;
+    text-transform: uppercase; padding: 6px 14px;
+    background: var(--surface-2); color: var(--muted);
+    border: 1px solid var(--hairline); border-radius: var(--radius-chip); cursor: pointer;
+  }
+  .chip-btn:hover { background: #e9f0f4; color: var(--body); }
+  .modal-note { font-family: var(--font-mono); font-size: 10px; color: var(--faint); padding: 0 26px 18px; }
+
+  @media (max-width: 720px) {
+    body { padding: 20px 16px 32px; }
+    .dashboard-row { grid-template-columns: 1fr !important; }
+    .controls { padding: 14px; }
+  }
+</style>
+</head>
+<body>
+<p class="page-eyebrow">SE Engine · Dashboard</p>
+<h1>{{ title }}</h1>
+{% if description %}<p class="desc">{{ description }}</p>{% endif %}
+<form class="controls" onsubmit="return false;">
+  {% for c in controls %}
+    <label class="control">
+      <span>{{ c.name }}</span>
+      {% if c.control == 'dropdown' %}
+        <select data-pname="{{ c.name }}">
+          <option value="">(any)</option>
+          {% for opt in c.options %}
+            <option value="{{ opt }}"{% if opt|string == c.current|string %} selected{% endif %}>{{ opt }}</option>
+          {% endfor %}
+        </select>
+      {% elif c.control == 'date_range' %}
+        <input type="date" data-pname="{{ c.name }}" value="{{ c.current }}">
+      {% else %}
+        <input type="text" data-pname="{{ c.name }}" value="{{ c.current }}">
+      {% endif %}
+    </label>
+  {% endfor %}
+  {% if controls %}<button type="button" id="apply-params">Apply</button>{% endif %}
+  <a href="#" id="csv-link" class="toolbar-link">Download CSV</a>
+</form>
+<div class="dashboard-grid">
+{% for row in rows %}
+  <div class="dashboard-row" style="--cols: {{ row.cols }};">
+  {% for block in row.blocks %}
+    <div class="dashboard-block{% if block.error %} block-error{% endif %}{% if block.tall %} tall{% endif %}"
+         id="block-{{ block.id }}" style="grid-column: span {{ block.span }};">
+      {% if block.title %}<h3>{{ block.title }}</h3>{% endif %}
+      <div class="block-body" data-block='{{ block | tojson }}'></div>
+    </div>
+  {% endfor %}
+  </div>
+{% endfor %}
+</div>
+<p class="footer">SE Engine dashboard · {{ block_count }} block{% if block_count != 1 %}s{% endif %} · click a chart segment or metric for the rows behind it</p>
+
+<div class="modal-overlay" id="modal-overlay">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <h2 id="modal-title"></h2>
+      <span class="modal-crumb" id="modal-crumb"></span>
+      <button class="modal-close" id="modal-close" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body" id="modal-body"></div>
+    <div class="modal-note" id="modal-note"></div>
+    <div class="modal-actions" id="modal-actions"></div>
+  </div>
+</div>
+
+<script src="{{ static_base }}/vega.min.js"></script>
+<script src="{{ static_base }}/vega-lite.min.js"></script>
+<script src="{{ static_base }}/vega-interpreter.min.js"></script>
+<script src="{{ static_base }}/vega-embed.min.js"></script>
+<script src="{{ static_base }}/ag-grid-community.min.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  // CSP-safe embed: expressions run through vega-interpreter (AST, no eval),
+  // and the loader refuses every URL — data only ever arrives inline from the
+  // server, which injected the block's secure_query rows.
+  var EMBED_OPTS = {
+    actions: false,
+    renderer: "canvas",
+    ast: true,
+    expr: window.vega && window.vega.expressionInterpreter,
+    loader: { load: function (uri) { return Promise.reject(new Error("external load blocked: " + uri)); } },
+  };
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  // ── modal machinery ────────────────────────────────────────────────────
+  var overlay = document.getElementById("modal-overlay");
+  var modalTitle = document.getElementById("modal-title");
+  var modalCrumb = document.getElementById("modal-crumb");
+  var modalBody = document.getElementById("modal-body");
+  var modalNote = document.getElementById("modal-note");
+  var modalActions = document.getElementById("modal-actions");
+  var modalGridApi = null;
+
+  function openModal(title, crumb) {
+    modalTitle.textContent = title || "";
+    modalCrumb.textContent = crumb || "";
+    modalBody.innerHTML = "";
+    modalNote.textContent = "";
+    modalActions.innerHTML = "";
+    modalGridApi = null;
+    overlay.classList.add("open");
+  }
+  function closeModal() {
+    overlay.classList.remove("open");
+    modalBody.innerHTML = "";
+    modalGridApi = null;
+  }
+  document.getElementById("modal-close").addEventListener("click", closeModal);
+  overlay.addEventListener("click", function (e) { if (e.target === overlay) closeModal(); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeModal(); });
+
+  function gridIn(container, columns, rows, heightClass) {
+    var div = document.createElement("div");
+    div.className = "ag-theme-quartz grid-holder " + (heightClass || "");
+    container.appendChild(div);
+    var colDefs = columns.map(function (c) {
+      return { field: c, sortable: true, filter: true, resizable: true };
+    });
+    var api = agGrid.createGrid(div, {
+      // v33+ defaults to the JS Theming API; we ship the classic CSS themes
+      // (ag-theme-quartz.min.css), so opt out or the grid logs error #239.
+      theme: "legacy",
+      columnDefs: colDefs,
+      rowData: rows,
+      defaultColDef: { flex: 1, minWidth: 110 },
+      pagination: rows.length > 50,
+      paginationPageSize: 50,
+      enableCellTextSelection: true,
+    });
+    return api;
+  }
+
+  function addCsvAction(rows, columns, filename) {
+    if (!rows.length) return;
+    var btn = document.createElement("button");
+    btn.className = "chip-btn";
+    btn.textContent = "Download CSV";
+    btn.addEventListener("click", function () {
+      var lines = [columns.join(",")];
+      rows.forEach(function (r) {
+        lines.push(columns.map(function (c) {
+          var val = r[c] === null || r[c] === undefined ? "" : String(r[c]);
+          return /[",\n]/.test(val) ? '"' + val.replace(/"/g, '""') + '"' : val;
+        }).join(","));
+      });
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }));
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    });
+    modalActions.appendChild(btn);
+  }
+
+  // ── drill-through ──────────────────────────────────────────────────────
+  // Vega-lite rewrites temporal fields to epoch-ms in the mark datum; convert
+  // back to the ISO form the server's coercers accept (the server also
+  // normalizes as a fallback, but this keeps the crumb human-readable).
+  function drillValue(block, col, v) {
+    var kind = block.drill && block.drill.value_kinds ? block.drill.value_kinds[col] : null;
+    if (kind && (typeof v === "number" || v instanceof Date)) {
+      var d = new Date(v);
+      if (!isNaN(d)) return kind === "date" ? d.toISOString().slice(0, 10) : d.toISOString();
+    }
+    return String(v);
+  }
+
+  // `values` maps drill column → clicked value ({} / null drills unfiltered).
+  // The primary column travels as ?v=, the rest as ?g_<column>= — identifiers
+  // stay server-validated against the stored spec's group_by.
+  function drill(block, values) {
+    var params = new URLSearchParams(window.location.search);
+    params.delete("v");
+    params.delete("format");
+    Array.from(params.keys()).forEach(function (k) { if (k.indexOf("g_") === 0) params.delete(k); });
+    var primary = block.drill && block.drill.column;
+    var parts = [];
+    if (values) {
+      Object.keys(values).forEach(function (col) {
+        if (col === primary) params.set("v", values[col]);
+        else params.set("g_" + col, values[col]);
+        parts.push(col + " = " + values[col]);
+      });
+    }
+    var url = window.location.pathname + "/block/" + block.id + "/rows?" + params.toString();
+    var crumb = parts.length ? parts.join(" · ") : "all rows behind this number";
+    openModal(block.title || "Rows", crumb + " · loading…");
+    fetch(url)
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (res) {
+        if (!res.ok) {
+          modalCrumb.textContent = "";
+          modalBody.innerHTML = '<p class="block-body">' + esc(res.j.message || res.j.code || "drill failed") + "</p>";
+          return;
+        }
+        var j = res.j;
+        var applied = j.values ? Object.keys(j.values).map(function (c) { return c + " = " + j.values[c]; }) : [];
+        modalCrumb.textContent = j.table
+          + (applied.length ? " · " + applied.join(" · ") : "")
+          + " · " + j.rows.length + " row" + (j.rows.length === 1 ? "" : "s");
+        if (j.truncated) modalNote.textContent = "showing the first " + j.limit + " rows (result capped)";
+        if (!j.rows.length) {
+          modalBody.innerHTML = '<p class="block-body">No rows behind this value.</p>';
+          return;
+        }
+        var holder = document.createElement("div");
+        holder.className = "modal-grid";
+        modalBody.appendChild(holder);
+        modalGridApi = gridIn(holder, j.columns, j.rows, "modal-grid");
+        addCsvAction(j.rows, j.columns, "drill-" + j.table + ".csv");
+      })
+      .catch(function (e) {
+        modalBody.innerHTML = '<p class="block-body">drill failed: ' + esc(e) + "</p>";
+      });
+  }
+
+  // ── renderers ──────────────────────────────────────────────────────────
+  function renderChart(el, b) {
+    var holder = document.createElement("div");
+    holder.className = "vega-holder";
+    el.appendChild(holder);
+    if (!window.vegaEmbed) { holder.textContent = "(vega failed to load)"; return; }
+    vegaEmbed(holder, b.vega, EMBED_OPTS).then(function (res) {
+      if (b.drill && b.drill.enabled && b.drill.column) {
+        res.view.addEventListener("click", function (_ev, item) {
+          if (!item || !item.datum) return;
+          // Pin every drill column present in the clicked datum so the rows
+          // match the exact segment (x AND color series), not just the x.
+          var cols = (b.drill.columns && b.drill.columns.length) ? b.drill.columns : [b.drill.column];
+          var values = {};
+          var any = false;
+          cols.forEach(function (c) {
+            var v = item.datum[c];
+            if (v === undefined || v === null) return;
+            values[c] = drillValue(b, c, v);
+            any = true;
+          });
+          if (!any) return;
+          drill(b, values);
+        });
+        var hint = document.createElement("div");
+        hint.className = "drill-hint";
+        hint.textContent = "click a segment for its rows";
+        el.appendChild(hint);
+      }
+    }).catch(function (e) {
+      holder.textContent = "(chart error: " + e + ")";
+    });
+  }
+
+  function fmtCompact(n) {
+    var a = Math.abs(n);
+    if (a >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
+    if (a >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, "") + "k";
+    return n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  }
+
+  function renderMetric(el, b) {
+    var v = b.value === null || b.value === undefined ? "—"
+      : typeof b.value === "number"
+        ? (b.format === "compact"
+            ? fmtCompact(b.value)
+            : b.value.toLocaleString("en-US", { maximumFractionDigits: 2 }))
+      : b.value;
+    var click = b.drill && b.drill.enabled;
+    el.innerHTML =
+      '<div class="' + (click ? "metric-click" : "") + '" ' + (click ? 'title="click for the rows behind this number"' : "") + ">" +
+      '<div class="metric-label">' + esc(b.label || "") + "</div>" +
+      '<div class="metric-value">' + esc(v) + (b.unit ? '<span class="metric-unit">' + esc(b.unit) + "</span>" : "") + "</div>" +
+      "</div>";
+    if (click) {
+      el.firstChild.addEventListener("click", function () { drill(b, null); });
+    }
+  }
+
+  function renderTable(el, b) {
+    var holder = document.createElement("div");
+    el.appendChild(holder);
+    gridIn(holder, b.columns || [], b.rows || []);
+  }
+
+  function renderText(el, b) {
+    el.textContent = b.markdown || "";
+    el.style.whiteSpace = "pre-wrap";
+  }
+
+  // ── expand (lightbox) ──────────────────────────────────────────────────
+  function addExpand(card, b) {
+    var btn = document.createElement("button");
+    btn.className = "expand-btn";
+    btn.textContent = "⤢";
+    btn.title = "Expand";
+    btn.addEventListener("click", function () {
+      openModal(b.title || (b.type === "metric" ? b.label : "Block"), "");
+      if (b.type === "chart") {
+        var holder = document.createElement("div");
+        holder.className = "vega-holder";
+        modalBody.appendChild(holder);
+        var spec = JSON.parse(JSON.stringify(b.vega));
+        if (!("facet" in spec || "repeat" in spec || "hconcat" in spec || "vconcat" in spec || "concat" in spec)) {
+          spec.width = "container";
+          spec.height = Math.round(window.innerHeight * 0.55);
+        }
+        vegaEmbed(holder, spec, Object.assign({}, EMBED_OPTS, { actions: { export: true, source: false, compiled: false, editor: false } }))
+          .catch(function (e) { holder.textContent = "(chart error: " + e + ")"; });
+        if (b.drill && b.drill.enabled) {
+          var go = document.createElement("button");
+          go.className = "chip-btn";
+          go.textContent = "View underlying rows";
+          go.addEventListener("click", function () { drill(b, null); });
+          modalActions.appendChild(go);
+        }
+      } else if (b.type === "table") {
+        var h = document.createElement("div");
+        h.className = "modal-grid";
+        modalBody.appendChild(h);
+        gridIn(h, b.columns || [], b.rows || [], "modal-grid");
+        addCsvAction(b.rows || [], b.columns || [], "table-" + b.id + ".csv");
+      } else if (b.type === "metric") {
+        renderMetric(modalBody, b);
+        if (b.drill && b.drill.enabled) drill(b, null);
+      } else {
+        renderText(modalBody, b);
+      }
+    });
+    card.appendChild(btn);
+  }
+
+  // ── params + CSV (unchanged mechanics) ─────────────────────────────────
+  var applyBtn = document.getElementById("apply-params");
+  if (applyBtn) {
+    applyBtn.addEventListener("click", function () {
+      var params = new URLSearchParams(window.location.search);
+      document.querySelectorAll("[data-pname]").forEach(function (el) {
+        var key = "p_" + el.dataset.pname;
+        if (el.value === "" || el.value == null) params.delete(key);
+        else params.set(key, el.value);
+      });
+      window.location.search = params.toString();
+    });
+  }
+  var csvLink = document.getElementById("csv-link");
+  if (csvLink) {
+    var p = new URLSearchParams(window.location.search);
+    p.set("format", "csv");
+    csvLink.setAttribute("href", window.location.pathname + "/data?" + p.toString());
+  }
+
+  // ── boot ───────────────────────────────────────────────────────────────
+  document.querySelectorAll(".block-body").forEach(function (el) {
+    var b;
+    try { b = JSON.parse(el.dataset.block); }
+    catch (e) { el.textContent = "(bad block payload)"; return; }
+    if (b.error) { el.textContent = "Error: " + b.error; return; }
+    switch (b.type) {
+      case "chart": renderChart(el, b); break;
+      case "metric": renderMetric(el, b); break;
+      case "table": renderTable(el, b); break;
+      case "text": renderText(el, b); break;
+      default: el.textContent = "(unknown block type)";
+    }
+    if (b.type !== "text") addExpand(el.parentNode, b);
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,177 @@
+# The processes of the container: command, port and the ONLY variables each one gets.
+# deploy/allinone.py reads this file. A variable that is not listed here does not
+# reach the process. ${NAME} = from the environment, ${NAME:-x} = x when it is unset.
+# POSTGRES_DSN_*, REDIS_PASSWORD, *_SECRET, MCP_TOKEN_PEPPER, DASHBOARD_BASE_URL and
+# PUBLIC_DOMAIN are made by allinone.py.
+
+# One shot at every start: the only user of app_owner. 002/005/006/019 also open a
+# superuser connection to create database roles.
+migrate:
+  command: [alembic, upgrade, head]
+  environment:
+    POSTGRES_DSN: ${POSTGRES_DSN_APP_OWNER}
+    POSTGRES_USER: ${POSTGRES_USER}
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    POSTGRES_DB: ${POSTGRES_DB}
+    APP_ADMIN_PASSWORD: ${APP_ADMIN_PASSWORD}
+    APP_MCP_PASSWORD: ${APP_MCP_PASSWORD}
+    APP_API_PASSWORD: ${APP_API_PASSWORD}
+    SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-}
+
+# Orchestrator, SharePoint sync, writeback, dashboard sweep. Database role: app_rw.
+# EXACTLY ONE: the CIRCUIT and SharePoint clients keep their state in this process.
+worker:
+  port: 8001
+  command: [python, -m, se_engine.worker]
+  environment:
+    INTERNAL_AUTH_SECRET: ${INTERNAL_AUTH_SECRET}
+    POSTGRES_DSN: ${POSTGRES_DSN_APP_RW}
+    REDIS_URL: redis://:${REDIS_PASSWORD}@127.0.0.1:6379/0
+    ADAPTER_INTERNAL_URL: http://127.0.0.1:8004
+    # Cisco CIRCUIT
+    OKTA_CLIENT_ID: ${OKTA_CLIENT_ID}
+    OKTA_CLIENT_SECRET: ${OKTA_CLIENT_SECRET}
+    OKTA_TOKEN_URL: ${OKTA_TOKEN_URL:-https://id.cisco.com/oauth2/default/v1/token}
+    CIRCUIT_APPKEY: ${CIRCUIT_APPKEY}
+    CIRCUIT_BASE_URL: ${CIRCUIT_BASE_URL:-https://chat-ai.cisco.com}
+    CIRCUIT_API_VERSION: ${CIRCUIT_API_VERSION:-2025-04-01-preview}
+    CIRCUIT_ALLOWED_MODELS: ${CIRCUIT_ALLOWED_MODELS:-gemini-3.1-flash-lite,gpt-5-nano}
+    CIRCUIT_DEFAULT_MODEL: ${DEFAULT_MODEL:-gemini-3.1-flash-lite}
+    DEFAULT_MODEL: ${DEFAULT_MODEL:-gemini-3.1-flash-lite}
+    # Keep the four tiers on ONE deployment: Gemini 3 rejects tool calls that
+    # another deployment planned.
+    CIRCUIT_MODEL_ROUTER: ${CIRCUIT_MODEL_ROUTER:-gemini-3.1-flash-lite}
+    CIRCUIT_MODEL_READ: ${CIRCUIT_MODEL_READ:-gemini-3.1-flash-lite}
+    CIRCUIT_MODEL_WRITE: ${CIRCUIT_MODEL_WRITE:-gemini-3.1-flash-lite}
+    CIRCUIT_MODEL_DASHBOARD: ${CIRCUIT_MODEL_DASHBOARD:-gemini-3.1-flash-lite}
+    TOKEN_CACHE_TTL_SECONDS: ${TOKEN_CACHE_TTL_SECONDS:-3300}
+    TOKEN_REFRESH_INTERVAL_SECONDS: ${TOKEN_REFRESH_INTERVAL_SECONDS:-3000}
+    SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-24}
+    # SharePoint through Microsoft Graph. This process is the only Graph caller.
+    GRAPH_TENANT_ID: ${GRAPH_TENANT_ID}
+    GRAPH_CLIENT_ID: ${GRAPH_CLIENT_ID}
+    GRAPH_CLIENT_SECRET: ${GRAPH_CLIENT_SECRET}
+    GRAPH_SCOPE: ${GRAPH_SCOPE:-https://graph.microsoft.com/.default}
+    SHAREPOINT_SITE_ID: ${SHAREPOINT_SITE_ID}
+    SHAREPOINT_SITE_URL: ${SHAREPOINT_SITE_URL:-}
+    SHAREPOINT_FILE_IDS: ${SHAREPOINT_FILE_IDS:-}
+    SHAREPOINT_ROOT_FOLDER: ${SHAREPOINT_ROOT_FOLDER:-/}
+    GRAPH_POOL_SIZE: ${GRAPH_POOL_SIZE:-6}
+    GRAPH_RATE_LIMIT_PER_MINUTE: ${GRAPH_RATE_LIMIT_PER_MINUTE:-60}
+    POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-60}
+    INGEST_LOCAL_TZ: ${INGEST_LOCAL_TZ:-Asia/Dubai}
+    INGESTER_CONCURRENCY: ${INGESTER_CONCURRENCY:-2}
+    MAX_ROW_ERRORS_PER_FILE: ${MAX_ROW_ERRORS_PER_FILE:-100}
+    WRITEBACK_CONCURRENCY: ${WRITEBACK_CONCURRENCY:-2}
+    # Dashboards and prompt
+    DASHBOARD_SWEEP_INTERVAL_SECONDS: ${DASHBOARD_SWEEP_INTERVAL_SECONDS:-3600}
+    DASHBOARD_URL_SECRET: ${DASHBOARD_URL_SECRET}
+    DASHBOARD_BASE_URL: ${DASHBOARD_BASE_URL}
+    SYSTEM_PROMPT_PATH: ${SYSTEM_PROMPT_PATH}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    # CIRCUIT RAGaaS (optional, off until features.ragaas_* is turned on)
+    RAGAAS_SSO_TOKEN_URL: &ragaas_sso ${RAGAAS_SSO_TOKEN_URL:-https://id.cisco.com/oauth2/default/v1/token}
+    RAGAAS_INGEST_URL: &ragaas_ingest ${RAGAAS_INGEST_URL:-https://chat-ai.cisco.com/genai-rag/ingest/v1.0/ragaas_ingest}
+    RAGAAS_CHAT_URL: &ragaas_chat ${RAGAAS_CHAT_URL:-https://chat-ai.cisco.com/genai-rag/api/v2.0/ragaas}
+    RAGAAS_INGEST_API_KEY: ${RAGAAS_INGEST_API_KEY:-}
+    RAGAAS_INGEST_CLIENT_ID: ${RAGAAS_INGEST_CLIENT_ID:-}
+    RAGAAS_INGEST_CLIENT_SECRET: ${RAGAAS_INGEST_CLIENT_SECRET:-}
+    RAGAAS_SEARCH_API_KEY: ${RAGAAS_SEARCH_API_KEY:-}
+    RAGAAS_SEARCH_CLIENT_ID: ${RAGAAS_SEARCH_CLIENT_ID:-}
+    RAGAAS_SEARCH_CLIENT_SECRET: ${RAGAAS_SEARCH_CLIENT_SECRET:-}
+    RAGAAS_CITATION_BASE_URL: ${RAGAAS_CITATION_BASE_URL:-}
+    REDIS_STREAM_RAGAAS_MAXLEN: ${REDIS_STREAM_RAGAAS_MAXLEN:-10000}
+
+# Portal JSON API and web app. Database role: app_admin (no row writes on data.*).
+admin:
+  port: 8002
+  command: [python, -m, se_engine.admin]
+  environment:
+    INTERNAL_AUTH_SECRET: ${INTERNAL_AUTH_SECRET}
+    POSTGRES_DSN_APP_ADMIN: ${POSTGRES_DSN_APP_ADMIN}
+    REDIS_URL: redis://:${REDIS_PASSWORD}@127.0.0.1:6379/0
+    ADMIN_BASIC_AUTH_USER: ${ADMIN_BASIC_AUTH_USER:-admin}
+    ADMIN_BASIC_AUTH_PASS_HASH: ${ADMIN_BASIC_AUTH_PASS_HASH}
+    ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET}
+    ADMIN_SESSION_TTL_SECONDS: ${ADMIN_SESSION_TTL_SECONDS:-28800}
+    WORKER_INTERNAL_URL: http://127.0.0.1:8001
+    # Health page of the portal
+    ADMIN_URL: http://127.0.0.1:8002
+    DASHBOARD_URL: http://127.0.0.1:8003
+    BOT_ADAPTER_URL: http://127.0.0.1:8004
+    MCP_GATEWAY_URL: http://127.0.0.1:8005
+    EDGE_PROXY_URL: http://127.0.0.1:${PORT:-8000}
+    MCP_TOKEN_PEPPER: ${MCP_TOKEN_PEPPER}
+    PROMPTS_DIR: ${PROMPTS_DIR}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+# Read-only chart pages. Database role: app_ro.
+dashboard:
+  port: 8003
+  command: [python, -m, se_engine.dashboards.server]
+  environment:
+    POSTGRES_DSN_APP_RO: ${POSTGRES_DSN_APP_RO}
+    REDIS_URL: redis://:${REDIS_PASSWORD}@127.0.0.1:6379/0
+    DASHBOARD_URL_SECRET: ${DASHBOARD_URL_SECRET}
+    PUBLIC_DOMAIN: ${PUBLIC_DOMAIN}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+# Webex bridge. Started only when BOT_ENABLED is true.
+bot-adapter:
+  port: 8004
+  command: [python, -m, se_engine.adapter]
+  environment:
+    INTERNAL_AUTH_SECRET: ${INTERNAL_AUTH_SECRET}
+    WEBEX_BOT_TOKEN: ${WEBEX_BOT_TOKEN}
+    WEBEX_BOT_ID: ${WEBEX_BOT_ID}
+    WEBEX_BOT_EMAIL: ${WEBEX_BOT_EMAIL:-}
+    REDIS_URL: redis://:${REDIS_PASSWORD}@127.0.0.1:6379/0
+    POSTGRES_DSN: ${POSTGRES_DSN_APP_RW}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+# Read-only MCP API. Database role: app_mcp.
+mcp-gateway:
+  port: 8005
+  command: [python, -m, se_engine.mcp.server]
+  environment:
+    POSTGRES_DSN: ${POSTGRES_DSN_APP_MCP}
+    REDIS_URL: redis://:${REDIS_PASSWORD}@127.0.0.1:6379/0
+    MCP_TOKEN_PEPPER: ${MCP_TOKEN_PEPPER}
+    MCP_REQUIRED_SCOPE: ${MCP_REQUIRED_SCOPE:-mcp:read}
+    MCP_ROW_CAP: ${MCP_ROW_CAP:-100}
+    MCP_RATE_LIMIT_PER_MINUTE: ${MCP_RATE_LIMIT_PER_MINUTE:-120}
+    DASHBOARD_URL_SECRET: ${DASHBOARD_URL_SECRET}
+    DASHBOARD_BASE_URL: ${DASHBOARD_BASE_URL}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+# The /v1 REST API. Database role: app_api.
+api-gateway:
+  port: 8006
+  command: [python, -m, se_engine.extapi]
+  environment:
+    INTERNAL_AUTH_SECRET: ${INTERNAL_AUTH_SECRET}
+    POSTGRES_DSN: ${POSTGRES_DSN_APP_API}
+    REDIS_URL: redis://:${REDIS_PASSWORD}@127.0.0.1:6379/0
+    MCP_TOKEN_PEPPER: ${MCP_TOKEN_PEPPER}
+    EXTAPI_READ_SCOPE: ${EXTAPI_READ_SCOPE:-api:read}
+    EXTAPI_WRITE_SCOPE: ${EXTAPI_WRITE_SCOPE:-api:write}
+    EXTAPI_SIDE_EFFECT_SCOPE: ${EXTAPI_SIDE_EFFECT_SCOPE:-api:side-effects}
+    EXTAPI_ROW_CAP: ${EXTAPI_ROW_CAP:-1000}
+    EXTAPI_RATE_LIMIT_PER_MINUTE: ${EXTAPI_RATE_LIMIT_PER_MINUTE:-120}
+    REDIS_STREAM_WRITEBACK_MAXLEN: ${REDIS_STREAM_WRITEBACK_MAXLEN:-10000}
+    REDIS_STREAM_OUTGOING_MAXLEN: ${REDIS_STREAM_OUTGOING_MAXLEN:-100000}
+    DASHBOARD_URL_SECRET: ${DASHBOARD_URL_SECRET}
+    DASHBOARD_BASE_URL: ${DASHBOARD_BASE_URL}
+    ADAPTER_INTERNAL_URL: http://127.0.0.1:8004
+    # search_knowledge is on this API, so it needs the RAGaaS settings too.
+    RAGAAS_SSO_TOKEN_URL: *ragaas_sso
+    RAGAAS_INGEST_URL: *ragaas_ingest
+    RAGAAS_CHAT_URL: *ragaas_chat
+    RAGAAS_INGEST_API_KEY: ${RAGAAS_INGEST_API_KEY:-}
+    RAGAAS_INGEST_CLIENT_ID: ${RAGAAS_INGEST_CLIENT_ID:-}
+    RAGAAS_INGEST_CLIENT_SECRET: ${RAGAAS_INGEST_CLIENT_SECRET:-}
+    RAGAAS_SEARCH_API_KEY: ${RAGAAS_SEARCH_API_KEY:-}
+    RAGAAS_SEARCH_CLIENT_ID: ${RAGAAS_SEARCH_CLIENT_ID:-}
+    RAGAAS_SEARCH_CLIENT_SECRET: ${RAGAAS_SEARCH_CLIENT_SECRET:-}
+    RAGAAS_CITATION_BASE_URL: ${RAGAAS_CITATION_BASE_URL:-}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}

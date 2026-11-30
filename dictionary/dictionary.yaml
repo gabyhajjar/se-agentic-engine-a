@@ -1,0 +1,476 @@
+# SE Engine — canonical data dictionary (machine-readable)
+# Human-readable companion: architecture-portfolio/02-data-dictionary.md
+version: "0.3"
+updated: "2026-07-06"
+owner_engine: "8-data-integrations-platform"
+
+# Storage model (per Gaby's review, 2026-07-03):
+#   STRUCTURE (keys, table schemas, import maps) is Git-governed — PR + reload.
+#   VOCABULARY (taxonomies) and SLAs are RUNTIME data: this file seeds
+#   app.taxonomy_values / app.sla_settings at migrate time; after that the
+#   admin portal is the source of truth (CRUD + audit rows + re-propagation of
+#   workbook _Lists dropdowns via SharePoint writeback). See build item P8-1.
+storage:
+  structure: git
+  taxonomies: db-runtime   # seeded from this file; admin-portal editable
+  slas: db-runtime         # seeded from this file; admin-portal editable
+
+# ---------------------------------------------------------------------------
+# Canonical keys — shared identifiers that make cross-engine joins possible.
+# A column that declares `key: <name>` inherits that key's pattern + semantics.
+# ---------------------------------------------------------------------------
+keys:
+  deal_id:
+    description: "SFDC opportunity identifier, taken verbatim from the SFDC export. Opaque string; never re-minted locally."
+    sql_type: TEXT
+    pattern: '^[A-Za-z0-9-]{5,24}$'
+    minted_by: sfdc
+  sav_id:
+    description: "Cisco Sales Account View ID — THE cross-engine account join key."
+    sql_type: TEXT            # TEXT to preserve leading zeros
+    pattern: '^\d{5,12}$'
+    minted_by: sfdc
+  case_id:
+    description: "Cisco TAC service-request number. 7-9 digits (short-form SR numbers allowed since 2026-07-20 for the Daily Brief pilot cast)."
+    sql_type: TEXT
+    pattern: '^\d{7,9}$'
+    minted_by: tac
+  person_email:
+    description: "Internal person identity = lowercase Cisco email. Same value space as app.users.webex_email."
+    sql_type: TEXT
+    pattern: '^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$'
+    minted_by: platform
+  internal_deal_id:
+    description: "Platform-minted id for internal (non-SFDC) funnel deals. Surrogate sequence on data.internal_funnel; referenced cross-table (activities, funnel_creation)."
+    sql_type: BIGINT
+    minted_by: platform
+  # Minted by their engines' registry tables (onboarded 2026-07-03):
+  partner_id:
+    description: "Partner identity, minted by Engine 2's partners table. Engines 1/3 join by partner NAME through partners.partner_name (their live tables predate the id)."
+    sql_type: TEXT
+    pattern: '^PTR-\d{3,}$'
+    minted_by: engine2
+  asset_id:
+    description: "Enablement asset identity, minted by Engine 4's assets table."
+    sql_type: TEXT
+    pattern: '^AST-\d{3,}$'
+    minted_by: engine4
+  event_id:
+    description: "Event identity, minted by Engine 5's events table."
+    sql_type: TEXT
+    pattern: '^EVT-\d{3,}$'
+    minted_by: engine5
+  member_id:
+    description: "Ecosystem member identity, minted by Engine 10's members table."
+    sql_type: TEXT
+    pattern: '^MBR-\d{3,}$'
+    minted_by: engine10
+  # v0.3 additions (2026-07-06):
+  assistant_id:
+    description: "AI assistant identity, minted by Engine 9's assistants table."
+    sql_type: TEXT
+    pattern: '^AIA-\d{3,}$'
+    minted_by: engine9
+  community_id:
+    description: "Community identity, minted by Engine 10's communities table."
+    sql_type: TEXT
+    pattern: '^CMTY-\d{3,}$'
+    minted_by: engine10
+
+# ---------------------------------------------------------------------------
+# Formats — value conventions used across every table.
+# ---------------------------------------------------------------------------
+formats:
+  date: "YYYY-MM-DD (ISO 8601, no time component in workbooks)"
+  fiscal_quarter:
+    pattern: '^FY\d{2}Q[1-4]$'
+    note: "Cisco fiscal calendar (FY starts late July). Validation is pattern-only in v0.1; no calendar math."
+  currency: "USD, plain number, no thousands separators or symbols"
+  boolean: "TRUE / FALSE (Excel dropdown)"
+  multi_value:
+    delimiter: "; "
+    note: "Semicolon+space separated taxonomy slugs in a single cell, e.g. 'security; data_center'. Queried with LIKE in v0.1."
+  email: "lowercase, full address"
+
+# ---------------------------------------------------------------------------
+# Taxonomies — closed value sets. Workbooks enforce via dropdowns; ingest
+# validation (P8-1) rejects out-of-set values.
+# ---------------------------------------------------------------------------
+taxonomies:
+  be_tag:
+    - security
+    - enterprise_networking
+    - data_center
+    - collaboration
+    - service_provider
+    - observability
+    - iot_industrial
+    - ai_infrastructure
+  activity_intent:          # every activity declares WHY it happened (Engine 1 model)
+    - creation
+    - stage_progress
+    - learning
+  activity_type:
+    - customer_meeting
+    - demo
+    - workshop
+    - pov
+    - whiteboard_session
+    - site_visit
+    - webinar
+    - enablement_session
+    - event_followup
+    - internal_review
+    - other
+  funnel_stage:
+    - 1_prospect
+    - 2_qualification
+    - 3_proposal
+    - 4_negotiation
+    - 5_closed_won
+    - 6_closed_lost
+  forecast_category:
+    - pipeline
+    - upside
+    - commit
+    - closed
+  creation_status:
+    - idea
+    - qualifying
+    - converted        # requires converted_internal_deal_id or converted_deal_id
+    - parked
+    - dropped
+  internal_deal_status:
+    - active
+    - promoted_to_sfdc  # requires promoted_deal_id; excluded from pipeline sums (no double count)
+    - closed_won        # closed internally / partner-led, never entered SFDC
+    - closed_lost
+    - dropped
+  tac_category:
+    - hardware_rma
+    - software_bug
+    - configuration
+    - performance
+    - interoperability
+    - licensing
+    - security_incident
+    - field_notice
+    - other
+  severity:
+    - sev1
+    - sev2
+    - sev3
+    - sev4
+  case_status:
+    - open
+    - in_progress
+    - pending_customer
+    - pending_cisco
+    - pending_partner
+    - escalated
+    - resolved
+    - closed
+  cx_engagement_type:
+    - delivery
+    - adoption
+    - expert_services
+    - renewal_risk
+    - escalation_support
+    - other
+  cx_status:
+    - proposed
+    - intake_review
+    - accepted
+    - in_delivery
+    - blocked
+    - completed
+    - cancelled
+  priority_level:
+    - high
+    - medium
+    - low
+  milestone_status:
+    - planned
+    - on_track
+    - at_risk
+    - done
+    - missed
+  ask_status:
+    - open
+    - in_progress
+    - done
+    - blocked
+    - withdrawn
+  vertical:
+    - government
+    - banking_finance
+    - energy_oil_gas
+    - healthcare
+    - education
+    - transport_logistics
+    - retail
+    - hospitality
+    - real_estate_construction
+    - telco_service_provider
+    - defense_public_safety
+    - utilities
+  # ── Engine 2 (partners) ──
+  partner_tier:
+    - gold
+    - silver
+    - registered
+  partner_motion_type:
+    - enablement_session
+    - shadow_demo
+    - joint_workshop
+    - joint_pov
+    - marketing_event
+  motion_outcome:
+    - creation
+    - proposal
+    - win
+    - none_yet
+  feedback_source:
+    - account_team
+    - cx
+    - tac
+    - customer
+    - partner_self
+  feedback_category:
+    - delivery_quality
+    - responsiveness
+    - skills_gap
+    - process
+    - scoping
+    - positive          # praise / positive implementation feedback (added 2026-07-20)
+  partner_action:
+    - enablement_fix
+    - guardrail
+    - pursuit_adjustment
+    - none_yet
+  # ── Engine 4 (enablement) ──
+  asset_type:
+    - demo
+    - runbook
+    - template
+    - mind_map
+    - competitive_card
+    - reference_design
+    - playbook
+  asset_readiness:
+    - ready
+    - draft
+    - needs_refresh
+    - retired
+  audience:
+    - se
+    - am
+    - cx
+    - pam
+    - partner
+    - mixed
+  # ── Engine 5 (events) ──
+  event_type:
+    - conference
+    - roadshow
+    - in_office
+    - be_workshop
+    - dtc_journey
+    - webinar
+  event_status:
+    - planned
+    - confirmed
+    - done
+    - cancelled
+  capture_status:
+    - new
+    - contacted
+    - workshop_scheduled
+    - pov
+    - converted
+    - dropped
+  # ── Engine 6 (insights) ──
+  insight_type:
+    - competitive
+    - market
+    - technology
+    - regulatory
+  insight_status:
+    - new
+    - curated
+    - published
+    - archived
+  pub_channel:
+    - internal_space
+    - newsletter
+    - webinar
+    - external_post
+  # ── Engine 7 (vertical knowledge) ──
+  pack_status:
+    - draft
+    - live
+    - needs_refresh
+  # ── Engine 10 (ecosystem) ──
+  member_type:
+    - consultant
+    - contractor
+    - champion
+    - certified_expert
+  # ── v0.3 additions (2026-07-06) ──
+  # Engine 2 — gap ledger
+  partner_gap_type:
+    - technical_skills
+    - coverage
+    - responsiveness
+    - execution_quality
+  gap_status:
+    - open
+    - in_progress
+    - closed
+    - accepted_risk
+  # Engine 3 — handoffs
+  handoff_type:
+    - presales_to_delivery
+    - delivery_to_cx
+    - cx_to_renewal
+    - partner_to_cisco
+  handoff_status:
+    - requested
+    - in_review
+    - accepted
+    - rejected
+    - rework
+  # Engine 4 — enablement calendar
+  session_status:
+    - planned
+    - delivered
+    - cancelled
+  # Engine 5 — invite segmentation
+  invite_segment:
+    - executive
+    - technical_decision_maker
+    - architect
+    - operations
+    - partner
+    - community
+  invite_intent:
+    - pipeline_creation
+    - relationship
+    - education
+    - partner_activation
+  rsvp_status:
+    - invited
+    - accepted
+    - declined
+    - attended
+    - no_show
+  # Engine 6 — campaigns
+  campaign_type:
+    - customer_webinar_series
+    - internal_series
+    - newsletter
+    - social
+    - event_promo
+  campaign_status:
+    - planned
+    - running
+    - done
+    - cancelled
+  # Engine 7 — pack usage telemetry
+  pack_usage_context:
+    - pursuit
+    - workshop
+    - event
+    - walk_in
+    - enablement
+  # Engine 9 — operational AI
+  automation_area:
+    - meeting_recaps
+    - follow_ups
+    - reporting
+    - drafting
+    - data_entry
+    - research
+    - scheduling
+  automation_status:
+    - proposed
+    - prioritized
+    - building
+    - pilot
+    - adopted
+    - retired
+  assistant_trigger:
+    - chat_command
+    - scheduled
+    - rule_driven
+  assistant_status:
+    - draft
+    - live
+    - paused
+    - retired
+  # Engine 10 — community charters
+  community_type:
+    - consultants
+    - contractors
+    - champions
+    - certified_experts
+    - mixed
+  # Engines 6 + 10 — cadence vocabulary
+  meeting_cadence:
+    - weekly
+    - biweekly
+    - monthly
+    - quarterly
+    - adhoc
+
+# ---------------------------------------------------------------------------
+# SLAs — inputs to the rules & nudges engine (P8-4). Calendar days.
+# Two staleness signal types:
+#   column_older_than : a human-maintained date column crossed the threshold
+#   row_unchanged_for : platform-derived, from _row_hash history (P8-9)
+# ---------------------------------------------------------------------------
+slas:
+  tac_stall_days:            # measured on tac_cases.last_update_date, per severity
+    sev1: 2
+    sev2: 3
+    sev3: 7
+    sev4: 10
+  creation_idea_stale_days: 14        # funnel_creation row unchanged (P8-9) or next_step_due overdue
+  internal_deal_stale_days: 14        # internal_funnel row unchanged (P8-9) or next_step_due overdue
+  internal_deal_unpromoted_review_days: 30  # active internal deal ≥ N days → weekly-digest suggestion to log it in SFDC
+  cx_engagement_stale_days: 7         # cx_engagements.last_update_date
+  be_ask_overdue_escalate_days: 5     # be_planning ask still open N days past review
+  event_capture_followup_days: 7      # event_captures.captured_date, follow_up_status still 'new'
+  # ── v0.3 additions (2026-07-06) ──
+  handoff_pending_days: 5             # handoffs requested/in_review N days past requested_date
+  insight_uncurated_days: 7           # insights.logged_date, status still 'new'
+  pack_stale_days: 180                # vertical_packs.last_updated, status 'live'
+  asset_refresh_days: 90              # assets.added_date, readiness 'needs_refresh' lingering
+  community_session_gap_days: 45      # communities without a community_sessions row for N days
+  assistant_feedback_pulse_days: 14   # live assistants with no assistant_feedback row for N days
+  influence_unlinked_days: 5          # influence_events with neither related_idea_id nor related_deal_id after N days (playbook #3)
+  # ── lane K additions (2026-07-07) ──
+  won_story_grace_days: 7             # funnel rows closed won N days with no win_stories row (playbook #2 chaser)
+
+# ---------------------------------------------------------------------------
+# SLA descriptions — what each threshold means, shown in the portal next to
+# the editable value. Seeds app.sla_settings.description on worker startup,
+# filling only NULL/empty rows: a description edited in the portal is never
+# overwritten by the seed.
+# ---------------------------------------------------------------------------
+sla_descriptions:
+  tac_stall_days: "Maximum days a non-resolved TAC case may go without an update, per severity, before the owner is nudged (sev1/sev2 escalate to the governance space)."
+  creation_idea_stale_days: "Days a creation idea may sit unchanged before it counts as stale. Dormant until P8-9 row-change tracking lands."
+  internal_deal_stale_days: "Days an active internal deal may sit unchanged before it counts as stale. Dormant until P8-9 row-change tracking lands."
+  internal_deal_unpromoted_review_days: "Days an internal deal may stay active without an SFDC entry before it is flagged for promotion review."
+  cx_engagement_stale_days: "Days an open CX engagement may go without an update before its owners are nudged."
+  be_ask_overdue_escalate_days: "Days an open BE ask may linger past the last account review before it surfaces as overdue."
+  event_capture_followup_days: "Days a booth/floor capture may stay in status new before the owning SE is nudged to follow up."
+  handoff_pending_days: "Days a requested or in-review handoff may await a decision before the receiving owner is nudged."
+  insight_uncurated_days: "Days a logged insight may stay new before the curator is nudged to curate, publish, or archive it."
+  pack_stale_days: "Days since last update after which a live vertical pack counts as unrefreshed and its owner is nudged."
+  asset_refresh_days: "Days an asset may sit in needs-refresh readiness before its owner should act. Rule pending the aggregate family; reported by the pilot verifier."
+  community_session_gap_days: "Days an active community may go without a session before its owner is nudged (anti-join rule community_session_gap)."
+  assistant_feedback_pulse_days: "Days a live assistant may go without user feedback before an adoption pulse is suggested (anti-join rule assistant_feedback_pulse)."
+  influence_unlinked_days: "Days a logged community influence tip may stay unlinked to any idea or deal before the recorder is nudged to convert it (Whisper-to-Pipeline)."
+  won_story_grace_days: "Days after a deal closes won before the owner is chased for a win story (playbook #2 chaser)."

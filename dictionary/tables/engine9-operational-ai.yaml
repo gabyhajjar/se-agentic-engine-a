@@ -1,0 +1,57 @@
+# Engine 9 — Operational AI & Automation (Nizar / Gaby)
+# The platform's first customer: hard usage telemetry (runs/day, per-assistant
+# action counts) comes from audit.events (P8-8) and is platform-measured, not
+# hand-entered. These sheets hold the human side: the use-case backlog, the
+# assistant registry (mints assistant_id, AIA-###), and self-reported outcomes.
+engine: "9-operational-ai"
+workbook: "Operational_AI.xlsx"
+output_dir: "pilots/engine9-operational-ai"
+sharepoint_path: null
+
+tables:
+  - internal_name: automation_use_cases
+    sheet_name: Automation_Use_Cases
+    description: "Intake and prioritization backlog of automation ideas."
+    pk_column: use_case_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: use_case_id,           source_header: "Use Case ID",        sql_type: BIGINT,  nullable: false}
+      - {name: submitted_date,        source_header: "Submitted",          sql_type: DATE,    nullable: false}
+      - {name: title,                 source_header: "Title",              sql_type: TEXT,    nullable: false}
+      - {name: problem_summary,       source_header: "Problem Summary",    sql_type: TEXT,    nullable: false}
+      - {name: workflow_area,         source_header: "Workflow Area",      sql_type: TEXT,    nullable: false, taxonomy: automation_area}
+      - {name: priority,              source_header: "Priority",           sql_type: TEXT,    nullable: false, taxonomy: priority_level}
+      - {name: est_time_saved_hrs_wk, source_header: "Est. Hours Saved/Wk", sql_type: NUMERIC, nullable: true}
+      - {name: status,                source_header: "Status",             sql_type: TEXT,    nullable: false, taxonomy: automation_status}
+      - {name: sponsor_email,         source_header: "Sponsor",            sql_type: TEXT,    nullable: false, key: person_email}
+      - {name: notes,                 source_header: "Notes",              sql_type: TEXT,    nullable: true}
+
+  - internal_name: assistants
+    sheet_name: Assistants
+    description: "Assistant registry — MINTS assistant_id; assistants built on this platform."
+    pk_column: assistant_id
+    pk_strategy: natural
+    columns:
+      - {name: assistant_id,   source_header: "Assistant ID",   sql_type: TEXT,   nullable: false, key: assistant_id}
+      - {name: name,           source_header: "Name",           sql_type: TEXT,   nullable: false}
+      - {name: purpose,        source_header: "Purpose",        sql_type: TEXT,   nullable: false}
+      - {name: trigger_type,   source_header: "Trigger",        sql_type: TEXT,   nullable: false, taxonomy: assistant_trigger}
+      - {name: backing_prompt, source_header: "Backing Prompt", sql_type: TEXT,   nullable: true}
+      - {name: status,         source_header: "Status",         sql_type: TEXT,   nullable: false, taxonomy: assistant_status}
+      - {name: owner_email,    source_header: "Owner",          sql_type: TEXT,   nullable: false, key: person_email}
+      - {name: launched_date,  source_header: "Launched",       sql_type: DATE,   nullable: true}
+      - {name: use_case_id,    source_header: "Use Case",       sql_type: BIGINT, nullable: true,  ref: automation_use_cases.use_case_id}
+
+  - internal_name: assistant_feedback
+    sheet_name: Assistant_Feedback
+    description: "Self-reported adoption outcomes: ratings and time saved per assistant."
+    pk_column: feedback_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: feedback_id,        source_header: "Feedback ID",       sql_type: BIGINT, nullable: false}
+      - {name: feedback_date,      source_header: "Date",              sql_type: DATE,   nullable: false}
+      - {name: assistant_id,       source_header: "Assistant ID",      sql_type: TEXT,   nullable: false, key: assistant_id}
+      - {name: user_email,         source_header: "User",              sql_type: TEXT,   nullable: false, key: person_email}
+      - {name: rating,             source_header: "Rating",            sql_type: BIGINT, nullable: false}
+      - {name: time_saved_minutes, source_header: "Time Saved (Min)",  sql_type: BIGINT, nullable: true}
+      - {name: comment,            source_header: "Comment",           sql_type: TEXT,   nullable: true}

@@ -1,0 +1,114 @@
+# Engine 4 — Field & Demo Enablement
+# Mints asset_id (AST-###). Usage telemetry joins assets to deals/ideas/
+# activities; sessions join to partners.
+engine: "4-field-enablement"
+workbook: "Field_Enablement.xlsx"
+output_dir: "pilots/engine4-enablement"
+sharepoint_path: null
+
+tables:
+  - internal_name: assets
+    sheet_name: Assets
+    description: "Reusable enablement asset catalog — MINTS asset_id."
+    pk_column: asset_id
+    pk_strategy: natural
+    columns:
+      - {name: asset_id,      source_header: "Asset ID",     sql_type: TEXT, nullable: false, key: asset_id}
+      - {name: title,         source_header: "Title",        sql_type: TEXT, nullable: false}
+      - {name: asset_type,    source_header: "Type",         sql_type: TEXT, nullable: false, taxonomy: asset_type}
+      - {name: be_tags,       source_header: "BE Tags",      sql_type: TEXT, nullable: true,  taxonomy: be_tag, multi_value: true}
+      - {name: verticals,     source_header: "Verticals",    sql_type: TEXT, nullable: true,  taxonomy: vertical, multi_value: true}
+      - {name: version,       source_header: "Version",      sql_type: TEXT, nullable: true}
+      - {name: owner_email,   source_header: "Owner",        sql_type: TEXT, nullable: false, key: person_email}
+      - {name: readiness,     source_header: "Readiness",    sql_type: TEXT, nullable: false, taxonomy: asset_readiness}
+      - {name: location_url,  source_header: "Location",     sql_type: TEXT, nullable: true}
+      - {name: added_date,    source_header: "Added",        sql_type: DATE, nullable: false}
+
+  - internal_name: asset_usage
+    sheet_name: Asset_Usage
+    description: "Which asset was used where — the win-rate telemetry joining 4 to 1."
+    pk_column: usage_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: usage_id,      source_header: "Usage ID",     sql_type: BIGINT, nullable: false}
+      - {name: used_date,     source_header: "Date",         sql_type: DATE,   nullable: false}
+      - {name: asset_id,      source_header: "Asset ID",     sql_type: TEXT,   nullable: false, key: asset_id}
+      - {name: used_by_email, source_header: "Used By",      sql_type: TEXT,   nullable: false, key: person_email}
+      - {name: sav_id,        source_header: "SAV ID",       sql_type: TEXT,   nullable: true,  key: sav_id}
+      - {name: account_name,  source_header: "Account Name", sql_type: TEXT,   nullable: true}
+      - {name: deal_id,       source_header: "Deal ID",      sql_type: TEXT,   nullable: true,  key: deal_id}
+      - {name: idea_id,       source_header: "Idea ID",      sql_type: BIGINT, nullable: true,  ref: funnel_creation.idea_id}
+      - {name: activity_id,   source_header: "Activity ID",  sql_type: BIGINT, nullable: true,  ref: activities.activity_id}
+      - {name: outcome_note,  source_header: "Outcome",      sql_type: TEXT,   nullable: true}
+
+  - internal_name: enablement_sessions
+    sheet_name: Enablement_Sessions
+    description: "Delivered enablement — audience + optional partner and asset joins."
+    pk_column: session_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: session_id,      source_header: "Session ID",  sql_type: BIGINT,  nullable: false}
+      - {name: session_date,    source_header: "Date",        sql_type: DATE,    nullable: false}
+      - {name: topic,           source_header: "Topic",       sql_type: TEXT,    nullable: false}
+      - {name: audience,        source_header: "Audience",    sql_type: TEXT,    nullable: false, taxonomy: audience}
+      - {name: presenter_email, source_header: "Presenter",   sql_type: TEXT,    nullable: false, key: person_email}
+      - {name: asset_id,        source_header: "Asset ID",    sql_type: TEXT,    nullable: true,  key: asset_id}
+      - {name: partner_id,      source_header: "Partner ID",  sql_type: TEXT,    nullable: true,  key: partner_id}
+      - {name: attendees_count, source_header: "Attendees",   sql_type: BIGINT,  nullable: true}
+      - {name: notes,           source_header: "Notes",       sql_type: TEXT,    nullable: true}
+      - {name: status,          source_header: "Status",      sql_type: TEXT,    nullable: true,  taxonomy: session_status}
+
+  - internal_name: learning_paths
+    sheet_name: Learning_Paths
+    description: "Zero-to-hero enablement paths stringing assets into a sequence."
+    pk_column: path_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: path_id,         source_header: "Path ID",         sql_type: BIGINT, nullable: false}
+      - {name: title,           source_header: "Title",           sql_type: TEXT,   nullable: false}
+      - {name: be_tag,          source_header: "BE Tag",          sql_type: TEXT,   nullable: false, taxonomy: be_tag}
+      - {name: target_audience, source_header: "Target Audience", sql_type: TEXT,   nullable: false, taxonomy: audience}
+      - {name: description,     source_header: "Description",     sql_type: TEXT,   nullable: false}
+      - {name: steps,           source_header: "Steps",           sql_type: TEXT,   nullable: false}
+      - {name: asset_ids,       source_header: "Asset IDs",       sql_type: TEXT,   nullable: true,  key: asset_id, multi_value: true}
+      - {name: owner_email,     source_header: "Owner",           sql_type: TEXT,   nullable: false, key: person_email}
+      - {name: status,          source_header: "Status",          sql_type: TEXT,   nullable: false, taxonomy: pack_status}
+
+  - internal_name: win_stories
+    sheet_name: Win_Stories
+    description: "How wins were won — local win strategies + applied competitive cards; technical win-rate telemetry."
+    pk_column: win_id
+    pk_strategy: surrogate_seq
+    columns:
+      - {name: win_id,            source_header: "Win ID",            sql_type: BIGINT,  nullable: false}
+      - {name: win_date,          source_header: "Win Date",          sql_type: DATE,    nullable: false}
+      - {name: sav_id,            source_header: "SAV ID",            sql_type: TEXT,    nullable: false, key: sav_id}
+      - {name: account_name,      source_header: "Account Name",      sql_type: TEXT,    nullable: false}
+      - {name: deal_id,           source_header: "Deal ID",           sql_type: TEXT,    nullable: true,  key: deal_id}
+      - {name: vertical,          source_header: "Vertical",          sql_type: TEXT,    nullable: true,  taxonomy: vertical}
+      - {name: be_tags,           source_header: "BE Tags",           sql_type: TEXT,    nullable: true,  taxonomy: be_tag, multi_value: true}
+      - {name: competitor,        source_header: "Competitor",        sql_type: TEXT,    nullable: true}
+      - {name: strategy_summary,  source_header: "Strategy Summary",  sql_type: TEXT,    nullable: false}
+      - {name: applied_asset_ids, source_header: "Applied Asset IDs", sql_type: TEXT,    nullable: true,  key: asset_id, multi_value: true}
+      - {name: author_email,      source_header: "Author",            sql_type: TEXT,    nullable: false, key: person_email}
+      - {name: reusable,          source_header: "Reusable",          sql_type: BOOLEAN, nullable: false}
+    # P8-7 R4.0: second RAGaaS collection — "how did we beat competitor X?"
+    # Only reusable=true stories publish (row_filter); flipping a story to
+    # reusable=false removes its document (predicate exit, invariant 3).
+    # accesslevel: win plays are meant to spread — all five internal roles
+    # (portal-editable; the flags row is the live enforcement source).
+    ragaas:
+      collection: win_stories
+      title_template: "{account_name} — {competitor}"
+      doc_template: |
+        # Win: {account_name} ({win_date})
+
+        Deal: {deal_id} · Vertical: {vertical} · BE tags: {be_tags}
+        Competitor: {competitor}
+        Strategy: {strategy_summary}
+        Assets applied: {applied_asset_ids}
+      description_template: "Win story {win_id}: {account_name} vs {competitor}"
+      accesslevel: [se, am, be_lead, cx_lead, se_manager]
+      doctype: win_story
+      row_filter:
+        - {column: reusable, op: eq, value: true}
