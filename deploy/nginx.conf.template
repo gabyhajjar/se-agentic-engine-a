@@ -39,9 +39,16 @@ http {
         location = /readyz { proxy_pass http://127.0.0.1:8001/healthz; }
         location = / { return 302 @BASE@/portal/; }
         location = /portal { return 302 @BASE@/portal/; }
+        location = /dash { return 404; }
+        # The app does not know the prefix: put it back in the redirects it sends
+        # (e.g. /v1/tables/ -> /v1/tables).
+        proxy_redirect ~^(?:https?://[^/]+)?(/(?:dash|v1|mcp)(?:/.*)?)$ @BASE@$1;
         location ~ ^/portal/(internal|metrics|healthz)(/|$) { return 404; }
         location ^~ /portal/assets/ { proxy_pass http://127.0.0.1:8002/assets/; }
-        location /portal/ { proxy_pass http://127.0.0.1:8002/; }
+        location /portal/ {
+            proxy_pass http://127.0.0.1:8002/;
+            proxy_redirect ~^(?:https?://[^/]+)?(/.*)$ @BASE@/portal$1;
+        }
         location ^~ /dash/ { proxy_pass http://127.0.0.1:8003; }
         location ~ ^/mcp(/|$) { proxy_buffering off; proxy_pass http://127.0.0.1:8005; }
         location ~ ^/v1(/|$) { proxy_pass http://127.0.0.1:8006; }

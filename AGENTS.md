@@ -29,7 +29,8 @@ Tell the user this in the storage preview and get their explicit yes.
 8. Never use "Prepare for the demo" and never turn on `features.demo_prepare_enabled`.
    It overwrites real SharePoint files.
 9. Never send messages to the bot.
-10. Never request `BOT_ENABLED` or `SEED_PILOT_DATA` unless the user asks for it.
+10. Never request `BOT_ENABLED` or `SEED_PILOT_DATA` unless the user asks for it. Request
+    `ALLOW_NO_VOLUME` and `DATA_DIR` only in a trial (Step 3).
 11. Never remove an app or its storage unless the user asks for exactly that.
 12. Never say "done" before every check in Step 6 passed.
 
@@ -40,8 +41,8 @@ Tell the user this in the storage preview and get their explicit yes.
     git status --short --ignored
 
 The folder is a clone of the repository `se-agentic-ai-a`. The second command prints
-`OK`. The third prints nothing. Otherwise STOP: check-in sends this folder, so it must
-hold nothing but the clone.
+`OK`. The third prints nothing, or only `.DS_Store` lines. Otherwise STOP: check-in sends
+this folder, so it must hold nothing but the clone.
 
 ## Step 2. Register
 
@@ -49,10 +50,17 @@ Name: `SE Agentic Engine A`. Slug: exactly `se-agentic-engine-a`. Hosting: `cont
 List the user's apps first. If the slug exists, STOP and ask. If another SE Engine app
 is running, STOP and ask. Keep the app **private**.
 
-## Step 3. Check in
+## Step 3. Check in, then choose storage or trial
 
 Check in this folder with container hosting. If it reports possible credentials, STOP
 and show the files and lines. Do not edit them.
+
+Then read the SQLite settings of the app. This changes nothing.
+
+- **It returns a storage size and a storage class:** normal deployment.
+- **It is refused or not supported:** show the user the exact answer and ask: "Storage
+  is not available. Do a trial without storage? Every restart erases all data." Only
+  after a yes, it is a **trial**.
 
 ## Step 4. Secrets
 
@@ -73,17 +81,21 @@ the browser.
 | `SHAREPOINT_SITE_URL` | SharePoint, the site address |
 | `SHAREPOINT_FILE_IDS` | SharePoint, one line of JSON |
 
+**Trial only**, as the last one: `ALLOW_NO_VOLUME`. The user enters `true`.
+
 Do not request database, cache or session secrets. The container creates them.
 Request `PUBLIC_URL` only if the URL is not
 `https://deployon.cisco.com/app/se-agentic-engine-a`.
 
 ## Step 5. Deploy
 
-Read the SQLite settings of the app and show the storage preview, with the storage note
-above. Show the deploy preview: app, slug, namespace, URL, and who gets access (the
-owner only, unless the user says otherwise). Get the user's yes to both. Then deploy
-with `--database-type sqlite` and those exact settings. If storage is not available,
-STOP and ask. Without it the app refuses to start.
+Show the deploy preview: app, slug, namespace, URL, and who gets access (the owner only,
+unless the user says otherwise). Get the user's yes.
+
+- **Normal:** also show the storage preview with the storage note above, and get a yes.
+  Deploy with `--database-type sqlite` and those exact settings.
+- **Trial:** say once more that every restart, every new release and every changed secret
+  erases all data. Deploy WITHOUT any database option.
 
 If the build or a scan fails: STOP and show the output.
 
@@ -109,13 +121,18 @@ Report all three, including anything that failed.
   `RAGAAS_SEARCH_CLIENT_ID` and `RAGAAS_SEARCH_CLIENT_SECRET`.
 - **Add the pilot data.** Request `SEED_PILOT_DATA`. The user enters `true`.
 - **New version.** Check in and deploy the SAME app again, with the same storage.
+- **From trial to real storage.** Read the SQLite settings. When they are available, do
+  Step 5 "Normal" for the SAME app. Then confirm and remove the secret `ALLOW_NO_VOLUME`
+  (and `DATA_DIR` if it was set).
 
 ## If it does not work
 
 | Log or symptom | What to do |
 |---|---|
 | `PREFLIGHT FAILED` | Tell the user the names it lists |
-| `no volume is mounted` or `not writable` | STOP, show the log |
+| `no volume is mounted` | STOP, show the log. In a trial: `ALLOW_NO_VOLUME` is missing |
+| `not writable` in a trial | Request the secret `DATA_DIR`. The user enters `/tmp/data` |
+| `not writable`, not in a trial | STOP, show the log |
 | `another copy is running on this volume` | STOP, tell the user two replicas are running |
 | `SHAREPOINT_FILE_IDS has no entry for` | Tell the user the file names it lists |
 | `OOMKilled` | Tell the user the memory limit is too low. Ask DeployOn for 2 GiB |
