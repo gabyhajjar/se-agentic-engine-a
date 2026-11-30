@@ -40,9 +40,10 @@ Tell the user this in the storage preview and get their explicit yes.
     test -f deploy/allinone.py && test -f deploy/roles.yaml && test ! -e .env && echo OK
     git status --short --ignored
 
-The folder is a clone of the repository `se-agentic-ai-a`. The second command prints
-`OK`. The third prints nothing, or only `.DS_Store` lines. Otherwise STOP: check-in sends
-this folder, so it must hold nothing but the clone.
+The folder is a clone of the repository `se-agentic-engine-a`; the name of the folder
+itself does not matter. The second command prints `OK`. The third prints nothing, or only
+`.DS_Store` lines. Otherwise STOP: check-in sends this folder, so it must hold nothing but
+the clone.
 
 ## Step 2. Register
 
