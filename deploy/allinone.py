@@ -55,6 +55,8 @@ def generated_secrets():
     fixed = {n for n in names if n.endswith("_PASSWORD")}
     values = {n: saved.get(n) or secrets.token_hex(24) for n in names}
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    if os.fstat(fd).st_uid == os.geteuid():
+        os.fchmod(fd, 0o600)  # a platform may have opened it to the group, see private_dir
     with os.fdopen(fd, "w") as f:
         f.write("".join(f"{k}={v}\n" for k, v in values.items()))
     return {n: v if n in fixed else os.environ.get(n) or v for n, v in values.items()}
@@ -118,6 +120,8 @@ def pg_bin(name):
 
 def wait_pg(env):
     for _ in range(120):
+        if procs["postgres"].poll() is not None:
+            break
         if subprocess.run([pg_bin("pg_isready"), "-q", "-h", str(RUN), "-U", "seengine", "-d", "postgres"], env=env).returncode == 0:
             return
         time.sleep(0.5)
@@ -155,6 +159,16 @@ def stop_one(name, sig=signal.SIGTERM, timeout=20):
             p.wait()
 
 
+def private_dir(path):
+    """Kubernetes can give the whole volume to a group (fsGroup) for every new pod.
+    PostgreSQL refuses a data directory its group can write, so take that back."""
+    owner = path.stat().st_uid
+    if owner != os.geteuid():
+        raise SystemExit(f"[allinone] the database belongs to user id {owner}, but this container runs as "
+                         f"{os.geteuid()}. Not starting. The data is intact.")
+    path.chmod(0o700)
+
+
 def prepare_database(env):
     pgdata, fresh = DATA / "pgdata", DATA / "pgdata.new"
     pgenv = {k: v for k, v in env.items() if k.startswith(("POSTGRES_", "APP_")) or k in ("PATH", "LANG")}
@@ -178,6 +192,7 @@ def prepare_database(env):
                 subprocess.run(["bash", str(script)], env=pgenv, check=True)
         stop_one("postgres", signal.SIGINT)
         fresh.rename(pgdata)  # only a complete database gets the final name
+    private_dir(pgdata)
     start_postgres(pgdata, pgenv, listen=True)
     return pgenv
 
