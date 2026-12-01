@@ -138,6 +138,7 @@ Report all three, including anything that failed.
 | `SHAREPOINT_FILE_IDS has no entry for` | Tell the user the file names it lists |
 | `sqlite_provision_failed` or `SQLite deployment timed out` | STOP. Read the SQLite status and the app status, list the secret names, show all three unchanged. Do not guess the cause and do not deploy again |
 | `the database belongs to user id` | STOP, show the log. The data is intact |
+| `secrets.env is missing or damaged` | STOP, show the log. The data is intact. Never remove the app or its storage |
 | `OOMKilled` | Tell the user the memory limit is too low. Ask DeployOn for 2 GiB |
 | `... stopped with code ...` | STOP, show the 50 log lines before it |
 | Page without styling, or 404 | The slug does not match. STOP and ask |

@@ -44,6 +44,22 @@ def log(message):
     print(f"[allinone] {message}", flush=True)
 
 
+def write_private(path, text):
+    """Replace a file in one step: a crash leaves the old file or the new one, never half of one."""
+    new = path.with_name(path.name + ".new")
+    new.unlink(missing_ok=True)  # an unfinished earlier attempt
+    with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(new, path)
+    folder = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+
+
 def generated_secrets():
     """Internal secrets: from the environment, else created once on the data volume."""
     path, saved = DATA / "secrets.env", {}
@@ -51,14 +67,20 @@ def generated_secrets():
         saved = dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line)
     names = ["POSTGRES_PASSWORD", "REDIS_PASSWORD", "INTERNAL_AUTH_SECRET", "ADMIN_SESSION_SECRET",
              "MCP_TOKEN_PEPPER", "DASHBOARD_URL_SECRET"] + [f"APP_{r}_PASSWORD" for r in DB_ROLES]
-    # Database passwords live inside the database, so the saved one always wins.
+    # Database passwords live inside the database, so the saved one always wins. They are
+    # never made again for a database that exists: it would not accept the new ones.
     fixed = {n for n in names if n.endswith("_PASSWORD")}
+    damaged = [n for n in fixed if not re.fullmatch(r"[0-9a-f]{48}", saved.get(n, ""))]
+    if damaged and (DATA / "pgdata").exists():
+        raise SystemExit(f"[allinone] {path} is missing or damaged, but the database exists. Not starting. "
+                         "Nothing was changed and the data is intact.")
+    for n in damaged:
+        saved.pop(n, None)
     values = {n: saved.get(n) or secrets.token_hex(24) for n in names}
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    if os.fstat(fd).st_uid == os.geteuid():
-        os.fchmod(fd, 0o600)  # a platform may have opened it to the group, see private_dir
-    with os.fdopen(fd, "w") as f:
-        f.write("".join(f"{k}={v}\n" for k, v in values.items()))
+    if values != {n: saved.get(n) for n in names}:
+        write_private(path, "".join(f"{k}={v}\n" for k, v in values.items()))
+    elif path.stat().st_uid == os.geteuid():
+        path.chmod(0o600)  # a platform may have opened it to the group, see private_dir
     return {n: v if n in fixed else os.environ.get(n) or v for n, v in values.items()}
 
 
