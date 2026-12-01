@@ -105,8 +105,9 @@ If the build or a scan fails: STOP and show the output.
 
 1. DeployOn reports route, TLS, SSO and health as complete.
 2. The user opens `https://deployon.cisco.com/app/se-agentic-engine-a/readyz` and sees
-   status ok. DeployOn can report healthy before the app is ready: the first start can
-   take five minutes. Wait and try again. Do not deploy again because of it.
+   status ok. DeployOn's "healthy" only means that the container runs; this page is the
+   proof that the app works. The first start can take five minutes. Wait and try again.
+   Do not deploy again because of it.
 3. The user opens `.../app/se-agentic-engine-a/portal/`, sees a styled login page, and
    can sign in as `admin`.
 
@@ -142,7 +143,9 @@ Report all three, including anything that failed.
 | `the database belongs to user id` | STOP, show the log. The data is intact |
 | `secrets.env is missing or damaged` | STOP, show the log. The data is intact. Never remove the app or its storage |
 | `Liveness probe failed` or `Readiness probe failed` | STOP, show the whole line: the address, the port and the reason |
+| `the memory limit is` | Tell the user the number. Ask DeployOn for 2 GiB. Do not deploy again before that |
 | `OOMKilled` | Tell the user the memory limit is too low. Ask DeployOn for 2 GiB |
+| `no healthy upstream` in the browser | STOP. Show the app status and the SQLite status unchanged. Do not guess the cause and do not deploy again |
 | `... stopped with code ...` | STOP, show the 50 log lines before it |
 | Page without styling, or 404 | The slug does not match. STOP and ask |
 | Anything else | STOP, show the log |

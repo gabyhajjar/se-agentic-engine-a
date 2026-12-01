@@ -36,6 +36,9 @@ APP = HERE.parent
 ROLES = yaml.safe_load((HERE / "roles.yaml").read_text())
 LONG_RUNNING = [name for name, role in ROLES.items() if "port" in role]
 DB_ROLES = ["OWNER", "RW", "RO", "ADMIN", "MCP", "API"]
+# Measured: about 430 MiB idle. Killed at 384 MiB, starts at 448 MiB.
+MIN_MEMORY = 512_000_000
+CGROUP_MEMORY = ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes")
 procs = {}
 stopping = False
 
@@ -58,6 +61,28 @@ def write_private(path, text):
         os.fsync(folder)
     finally:
         os.close(folder)
+
+
+def memory_limit():
+    """The memory limit of this container in bytes, or None without one (or when it cannot be read)."""
+    for path in CGROUP_MEMORY:
+        try:
+            value = Path(path).read_text().strip()
+        except OSError:
+            continue
+        if value.isdigit() and int(value) < 1 << 60:  # "max", or cgroup v1's huge number, is no limit
+            return int(value)
+        return None
+    return None
+
+
+def check_memory():
+    """Before the port opens: otherwise the platform sees a healthy app that is killed seconds later."""
+    limit = memory_limit()
+    log("memory limit: " + (f"{limit >> 20} MiB" if limit else "none"))
+    if limit and limit < MIN_MEMORY:
+        sys.exit(f"[allinone] the memory limit is {limit >> 20} MiB, and the app needs at least 512 MB. Not starting. "
+                 "Ask DeployOn for 1 GiB or more. The data is untouched.")
 
 
 def generated_secrets():
@@ -281,6 +306,7 @@ def shutdown(code):
 def main():
     if preflight.main():
         sys.exit(1)
+    check_memory()
     if not os.path.ismount(VOLUME):
         if not preflight.truthy(os.environ.get("ALLOW_NO_VOLUME")):
             sys.exit(f"[allinone] no volume is mounted at {VOLUME}. Not starting: every restart would erase all "

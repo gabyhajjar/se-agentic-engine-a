@@ -25,10 +25,6 @@ http {
     # Never let a client present the internal secret headers.
     proxy_set_header X-Edge-Auth "";
     proxy_set_header X-Internal-Auth "";
-    # Kubernetes asks "/" whether the container is alive. Without this it would be sent to
-    # the portal, which is not ready during the start, and would restart the container.
-    # If any process dies, allinone.py stops the container, so "alive" stays true to that.
-    map $http_user_agent $kube_probe { default 0; "~^kube-probe/" 1; }
     map $upstream_http_content_security_policy $se_csp { "" "frame-ancestors 'none'"; default ""; }
     server {
         listen @PORT@;
@@ -41,9 +37,14 @@ http {
         # Liveness: answers as soon as the container runs. Readiness: the worker, the last role to come up, answers.
         location = /healthz { default_type text/plain; return 200 "ok"; }
         location = /readyz { proxy_pass http://127.0.0.1:8001/healthz; }
+        # The platform asks "/" whether the app is alive: Kubernetes follows a redirect into
+        # the portal, which is not up yet during the start, and Envoy accepts nothing but 200.
+        # So "/" answers 200 at once and sends people on to the portal. It only means "the
+        # container runs" (if a process dies, allinone.py stops it). /readyz means "it works".
         location = / {
-            if ($kube_probe) { return 200 "ok"; }
-            return 302 @BASE@/portal/;
+            default_type text/html;
+            expires -1;
+            return 200 '<!doctype html><title>SE Agentic Engine</title><meta http-equiv="refresh" content="0; url=@BASE@/portal/"><a href="@BASE@/portal/">Open the portal</a>';
         }
         location = /portal { return 302 @BASE@/portal/; }
         location = /dash { return 404; }
