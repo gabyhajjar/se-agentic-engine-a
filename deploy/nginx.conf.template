@@ -25,6 +25,10 @@ http {
     # Never let a client present the internal secret headers.
     proxy_set_header X-Edge-Auth "";
     proxy_set_header X-Internal-Auth "";
+    # Kubernetes asks "/" whether the container is alive. Without this it would be sent to
+    # the portal, which is not ready during the start, and would restart the container.
+    # If any process dies, allinone.py stops the container, so "alive" stays true to that.
+    map $http_user_agent $kube_probe { default 0; "~^kube-probe/" 1; }
     map $upstream_http_content_security_policy $se_csp { "" "frame-ancestors 'none'"; default ""; }
     server {
         listen @PORT@;
@@ -37,7 +41,10 @@ http {
         # Liveness: answers as soon as the container runs. Readiness: the worker, the last role to come up, answers.
         location = /healthz { default_type text/plain; return 200 "ok"; }
         location = /readyz { proxy_pass http://127.0.0.1:8001/healthz; }
-        location = / { return 302 @BASE@/portal/; }
+        location = / {
+            if ($kube_probe) { return 200 "ok"; }
+            return 302 @BASE@/portal/;
+        }
         location = /portal { return 302 @BASE@/portal/; }
         location = /dash { return 404; }
         # The app does not know the prefix: put it back in the redirects it sends

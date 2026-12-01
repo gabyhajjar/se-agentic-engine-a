@@ -9,7 +9,8 @@ requires still needs the user's answer.
 
 One container application. Hosting type: **container**, never static. The root
 `Dockerfile` contains everything: database, cache, router, portal, bot and APIs.
-`deploy/allinone.py` starts them. It listens on port **8000** only.
+`deploy/allinone.py` starts them. It listens on port **8080** only,
+because DeployOn calls 8080. Never change the port.
 
 Storage, so you can report it correctly: the app does **not** use SQLite. It runs
 PostgreSQL inside the container and keeps its files on the persistent volume that the
@@ -104,7 +105,8 @@ If the build or a scan fails: STOP and show the output.
 
 1. DeployOn reports route, TLS, SSO and health as complete.
 2. The user opens `https://deployon.cisco.com/app/se-agentic-engine-a/readyz` and sees
-   status ok. The first start can take two minutes.
+   status ok. DeployOn can report healthy before the app is ready: the first start can
+   take five minutes. Wait and try again. Do not deploy again because of it.
 3. The user opens `.../app/se-agentic-engine-a/portal/`, sees a styled login page, and
    can sign in as `admin`.
 
@@ -139,6 +141,7 @@ Report all three, including anything that failed.
 | `sqlite_provision_failed` or `SQLite deployment timed out` | STOP. Read the SQLite status and the app status, list the secret names, show all three unchanged. Do not guess the cause and do not deploy again |
 | `the database belongs to user id` | STOP, show the log. The data is intact |
 | `secrets.env is missing or damaged` | STOP, show the log. The data is intact. Never remove the app or its storage |
+| `Liveness probe failed` or `Readiness probe failed` | STOP, show the whole line: the address, the port and the reason |
 | `OOMKilled` | Tell the user the memory limit is too low. Ask DeployOn for 2 GiB |
 | `... stopped with code ...` | STOP, show the 50 log lines before it |
 | Page without styling, or 404 | The slug does not match. STOP and ask |

@@ -59,7 +59,9 @@ ENV HOME=/tmp \
     TMPDIR=/tmp \
     PUBLIC_URL=https://deployon.cisco.com/app/se-agentic-engine-a
 USER 10001:0
-EXPOSE 8000
+# DeployOn calls port 8080 and it cannot be changed there. The same number is in
+# deploy/allinone.py and deploy/roles.yaml.
+EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
-    CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.getenv('PORT', '8000') + '/healthz').read()"]
+    CMD ["python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.getenv('PORT', '8080') + '/healthz').read()"]
 CMD ["python", "/app/deploy/allinone.py"]

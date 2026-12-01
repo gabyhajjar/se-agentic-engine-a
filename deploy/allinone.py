@@ -255,7 +255,7 @@ def start_router(env):
     base = env["BASE_PATH"]
     rewrite = f"        rewrite ^{re.escape(base)}/?$ /;\n        rewrite ^{re.escape(base)}(/.*)$ $1;\n" if base else ""
     conf = (HERE / "nginx.conf.template").read_text()
-    conf = conf.replace("/tmp/se/", f"{RUN}/").replace("@PORT@", os.environ.get("PORT", "8000")).replace("@REWRITE@", rewrite).replace("@BASE@", base)
+    conf = conf.replace("/tmp/se/", f"{RUN}/").replace("@PORT@", os.environ.get("PORT", "8080")).replace("@REWRITE@", rewrite).replace("@BASE@", base)
     (RUN / "nginx.conf").write_text(conf)
     spawn("nginx", ["nginx", "-c", str(RUN / "nginx.conf"), "-e", "/dev/stderr"],
           {"PATH": os.environ["PATH"], "HOME": str(RUN)})
