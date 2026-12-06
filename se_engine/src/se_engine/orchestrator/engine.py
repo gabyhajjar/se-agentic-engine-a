@@ -37,6 +37,7 @@ from se_engine.actions import (
 from se_engine.audit import AuditWriter
 from se_engine.authz import Authz
 from .circuit_client import CircuitClient
+from . import confirm
 from .memory import LocalMemory, as_messages, lookups_note, router_context, tool_line
 from se_engine.config import Settings
 from se_engine.prompt_store import get_prompt_store
@@ -166,6 +167,12 @@ _ROUTER_CONTEXT_RULE = (
     "first one' continue the previous request with the same intent (agreeing to "
     "a proposed change is write; picking from a list continues what the list was "
     "for); 'thanks' or 'ok' after a finished task is chitchat."
+)
+
+_HELD_MESSAGE = (
+    "NOT done yet: this change needs the user's OK. The system will show them "
+    "exactly what will happen and ask them to reply yes or no. Do not say it is "
+    "done and do not ask for confirmation yourself; say briefly what you prepared."
 )
 
 _NEXT_STEP_CUE = (
@@ -354,6 +361,8 @@ class Orchestrator:
         self.memory = LocalMemory(
             redis, settings.SESSION_KEY_PREFIX, settings.SESSION_TTL_HOURS * 3600
         )
+        # Changes held for the person's "yes" (see orchestrator/confirm.py).
+        self.confirmations = confirm.PendingStore(redis, settings.SESSION_KEY_PREFIX)
 
     async def _setting(self, key: str) -> Any:
         """A runtime setting; without a settings client, its env/code default."""
@@ -582,6 +591,27 @@ class Orchestrator:
     ) -> str:
         mode = await self._setting("chat.memory_mode")
         thread = session.webex_thread_id
+        # A change held for this person's OK: their next message answers it.
+        # Taken once (GETDEL): a repeated "yes" finds nothing to run.
+        dropped = ""
+        batch = await self.confirmations.take(thread, actor_email)
+        if batch is not None:
+            said = confirm.answer(user_text)
+            if said is not None and confirm.expired(batch):
+                await self._audit_confirmation(request_id, actor_email, thread, batch, "expired")
+                reply = ("That change waited more than 15 minutes for your OK, so it "
+                         "expired: nothing was changed. Ask again if you still want it.")
+                await self.memory.append(thread, user_text, reply, [])
+                return reply
+            if said == "yes":
+                return await self._run_confirmed(request_id, session, ctx, user_text, actor_email, batch)
+            if said == "no":
+                await self._audit_confirmation(request_id, actor_email, thread, batch, "cancelled")
+                reply = "Cancelled: nothing was changed."
+                await self.memory.append(thread, user_text, reply, [])
+                return reply
+            await self._audit_confirmation(request_id, actor_email, thread, batch, "dropped")
+            dropped = "(The change that was waiting for your OK was dropped; ask again if you still want it.)\n\n"
         turns = await self.memory.load(thread, int(await self._setting("chat.memory_budget_chars")))
         router_text = None if mode == "circuit" else router_context(turns, user_text)
         if mode == "local" and session.circuit_session_id:
@@ -599,9 +629,15 @@ class Orchestrator:
         telemetry.current_span().set_attribute("se.memory_mode", mode)
         if intent == "chitchat":
             # Direct reply, NO tool loop.
-            reply = router_reply or _DEFAULT_CHITCHAT_REPLY
+            reply = dropped + (router_reply or _DEFAULT_CHITCHAT_REPLY)
             await self.memory.append(thread, user_text, reply, [])
             return reply
+
+        # What was done after the last "yes" never passed through the model:
+        # a CIRCUIT session learns it here (local mode has it in its memory).
+        carried = session.slots.pop("confirmed_note", None)
+        if carried:
+            await self.sessions.save(session)
 
         # One conversation thread shared across the ordered sub-tasks. The
         # current date is injected here because the prompts instruct the model
@@ -631,10 +667,12 @@ class Orchestrator:
                 ) + (lookups_note(turns) if seed else ""),
             },
             *(as_messages(turns) if seed else []),
+            *([{"role": "user", "content": carried}] if carried and not seed else []),
             {"role": "user", "content": user_text},
         ]
         replies: list[str] = []
         turn_log: list[str] = []
+        gate = confirm.TurnGate()
         # circuit_delta: once CIRCUIT holds the session, send only what it has
         # not seen yet (it replays the stored history itself).
         delta: dict[str, Any] = {"sent": 1 if session.circuit_session_id else 0}
@@ -653,7 +691,7 @@ class Orchestrator:
             ), genai.llm_tier(toolset):
                 sub_reply = await self._run_subtask(
                     request_id, session, ctx, toolset, messages, actor_email,
-                    mode=mode, delta=delta, turn_log=turn_log,
+                    mode=mode, delta=delta, turn_log=turn_log, gate=gate,
                 )
             # A later sub-task that has nothing to add returns the "(empty
             # reply)" placeholder — joining it into a real reply reads as a
@@ -667,9 +705,99 @@ class Orchestrator:
             # text, the fragile wire format does not.
             _compact_tool_traffic(messages)
             delta["sent"] = len(messages)
-        reply = "\n\n".join(replies) if replies else "(empty reply)"
+            if gate.held:
+                break  # a later step would report data as if the held change had happened
+        reply = "\n\n".join(replies) if replies else ""
+        if gate.held:
+            await self.confirmations.put(thread, actor_email, {"request_id": request_id, "actions": gate.held})
+            await self._audit_confirmation(request_id, actor_email, thread, {"actions": gate.held}, "requested")
+            reply = (reply + "\n\n" if reply else "") + confirm.block(gate.held, gate.done)
+        reply = dropped + (reply or "(empty reply)")
         await self.memory.append(thread, user_text, reply, turn_log)
         return reply
+
+    async def _audit_confirmation(
+        self, request_id: str, actor_email: str, thread: str, batch: dict[str, Any], outcome: str
+    ) -> None:
+        await self.audit.write(
+            request_id=request_id,
+            action=f"confirmation_{outcome}",
+            result="ok",
+            actor_email=actor_email,
+            resource=f"thread:{thread}",
+            payload={
+                "held_request_id": batch.get("request_id"),
+                "actions": [{"action": a["action"], "line": a["line"]} for a in batch.get("actions", [])],
+            },
+        )
+
+    async def _run_confirmed(
+        self, request_id: str, session: Any, ctx: ActionContext, user_text: str,
+        actor_email: str, batch: dict[str, Any],
+    ) -> str:
+        """Run exactly what was held, through the normal dispatch (permission
+        and switches checked again). The reply is written here, not by the model."""
+        lines: list[str] = []
+        log_lines: list[str] = []
+        failed = 0
+        for item in batch.get("actions", []):
+            result = await self._dispatch_tool(item["action"], item["args"], ctx)
+            log_lines.append(tool_line(item["action"], item["args"], result))
+            if isinstance(result, dict) and "error" in result:
+                failed += 1
+                why = result.get("message") or result.get("error")
+                lines.append(f"✗ {item['line']}: not done ({str(why)[:160]})")
+            else:
+                lines.append(f"✓ {item['line']}")
+        await self._audit_confirmation(request_id, actor_email, session.webex_thread_id, batch, "confirmed")
+        head = "Done:" if not failed else f"Done, but {failed} of {len(lines)} could not be completed:"
+        reply = head + "\n" + "\n".join(f"- {line}" for line in lines)
+        await self.memory.append(session.webex_thread_id, user_text, reply, log_lines)
+        session.slots["confirmed_note"] = (
+            "(For context: after your last reply I said yes, and the system did this:\n"
+            + "\n".join(lines) + ")"
+        )
+        await self.sessions.save(session)
+        return reply
+
+    async def _hold(
+        self, name: str, args: dict[str, Any], ctx: ActionContext, gate: confirm.TurnGate
+    ) -> dict[str, Any]:
+        """Check the call, look up its target, and hold it for the person's OK."""
+        problem = await confirm.preflight(name, args, ctx)
+        about = ""
+        where = confirm.target(name, args) if problem is None else None
+        if where is not None:
+            row, problem = await self._lookup(where[0], where[1], ctx)
+            about = confirm.summarize_row(row) if row else ""
+        if problem:
+            return {"error": "cannot_run", "action": name, "message": problem}
+        gate.held.append({"action": name, "args": args, "line": confirm.describe(name, args, about)})
+        return {"status": "awaiting_confirmation", "action": name, "message": _HELD_MESSAGE}
+
+    async def _lookup(
+        self, table: str, key: Any, ctx: ActionContext
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """The target row as the database holds it: (row, None), or (None, why not)."""
+        pk = confirm.PK_BY_TABLE.get(table)
+        if pk is None and ctx.table_registry is not None:
+            try:
+                pk = ctx.table_registry.get(table).pk_column
+            except Exception as e:  # noqa: BLE001
+                return None, f"unknown table {table}: {e}"
+        if pk is None:
+            return None, None  # cannot look it up here; dispatch still checks on "yes"
+        found = await self._dispatch_tool(
+            "query_table",
+            {"table": table, "filters": [{"column": pk, "op": "eq", "value": key}], "limit": 1},
+            ctx,
+        )
+        rows = found.get("rows") if isinstance(found, dict) else None
+        if rows:
+            return rows[0], None
+        if isinstance(found, dict) and "error" in found:
+            return None, f"could not look up {table} {key}: {found.get('message') or found.get('error')}"
+        return None, f"no row {key} in {table}"
 
     async def _run_subtask(
         self,
@@ -682,6 +810,7 @@ class Orchestrator:
         mode: str = "circuit",
         delta: dict[str, int] | None = None,
         turn_log: list[str] | None = None,
+        gate: confirm.TurnGate | None = None,
     ) -> str:
         """One scoped tool loop: only `toolset`'s actions are exposed; bounded by
         the per-toolset MAX_TURNS; anti-loop dedup on repeated identical calls; and
@@ -786,6 +915,11 @@ class Orchestrator:
                 }
             )
 
+            # Row changes asked for together in one message (several rows).
+            batch_row_writes = sum(
+                1 for c in resp.tool_calls
+                if ((c.get("function") or {}).get("name") or "") in confirm.ROW_WRITES
+            )
             for tc in resp.tool_calls:
                 fn = tc.get("function") or {}
                 name = fn.get("name") or ""
@@ -809,15 +943,23 @@ class Orchestrator:
                     }
                 else:
                     issued.add(key)
-                    with genai.tool_span(name, tc.get("id"), args) as tool_span:
-                        tool_result = await self._dispatch_tool(name, args, ctx)
-                        genai.record_tool_result(tool_span, tool_result)
-                    if turn_log is not None:
-                        turn_log.append(tool_line(name, args, tool_result))
-                    # Observing a mutation RESULT (ok or error) satisfies the write
-                    # stop-condition — the agent may now truthfully report outcome.
-                    if name in _MUTATING_ACTIONS:
+                    if gate is not None and gate.should_hold(name, args, batch_row_writes):
+                        tool_result = await self._hold(name, args, ctx, gate)
+                        sub_span.add_event("held_for_confirmation", {"gen_ai.tool.name": name})
+                        # Held (or refused) is an honest outcome to report: no nudge.
                         observed_mutation = True
+                    else:
+                        with genai.tool_span(name, tc.get("id"), args) as tool_span:
+                            tool_result = await self._dispatch_tool(name, args, ctx)
+                            genai.record_tool_result(tool_span, tool_result)
+                        if turn_log is not None:
+                            turn_log.append(tool_line(name, args, tool_result))
+                        if gate is not None:
+                            gate.record(name, args, tool_result)
+                        # Observing a mutation RESULT (ok or error) satisfies the write
+                        # stop-condition — the agent may now truthfully report outcome.
+                        if name in _MUTATING_ACTIONS:
+                            observed_mutation = True
 
                 messages.append(
                     {
