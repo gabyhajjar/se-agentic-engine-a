@@ -18,6 +18,7 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from se_engine import telemetry
 from se_engine.audit import AuditWriter
+from se_engine.sync.pending import mark_written
 from .config import Settings
 from .delayed import DelayedQueue
 from .errors import InputError, Throttled, Upstream
@@ -27,6 +28,13 @@ log = structlog.get_logger(__name__)
 
 # How long a paused worker waits before re-checking the kill switch.
 PAUSE_RECHECK_SECONDS = 3.0
+
+
+def _decode(raw_fields: dict[Any, Any]) -> dict[str, str]:
+    return {
+        (k.decode() if isinstance(k, bytes) else k): (v.decode() if isinstance(v, bytes) else v)
+        for k, v in raw_fields.items()
+    }
 
 
 class Consumer:
@@ -89,10 +97,43 @@ class Consumer:
             if "BUSYGROUP" not in str(e):
                 raise
 
+    async def _claim_stale(self, name: str) -> list[tuple[str, dict[str, str]]]:
+        """Entries read but never ACKed for WRITEBACK_CLAIM_IDLE_MS: left pending
+        by an Upstream error (Redis never redelivers on its own) or held by a
+        consumer that no longer exists (a replaced pod). Taken over atomically,
+        so two workers never get the same entry."""
+        resp = await self.redis.xautoclaim(
+            self.settings.WRITEBACK_STREAM,
+            self.settings.WRITEBACK_GROUP,
+            name,
+            min_idle_time=self.settings.WRITEBACK_CLAIM_IDLE_MS,
+            start_id="0-0",
+            count=10,
+        )
+        out: list[tuple[str, dict[str, str]]] = []
+        for entry_id, raw_fields in (resp[1] if resp and len(resp) > 1 else []):
+            eid = entry_id.decode() if isinstance(entry_id, bytes) else entry_id
+            if not raw_fields:  # trimmed from the stream meanwhile: nothing to retry
+                await self.redis.xack(
+                    self.settings.WRITEBACK_STREAM, self.settings.WRITEBACK_GROUP, eid
+                )
+                continue
+            out.append((eid, _decode(raw_fields)))
+        return out
+
+    async def _retry_stale(self, name: str) -> int:
+        """Take over stale entries and run them again, as retries."""
+        claimed = await self._claim_stale(name)
+        for eid, fields in claimed:
+            log.info("writeback_reclaimed", entry_id=eid, table=fields.get("table"))
+            await self._handle_entry(eid, fields, retry=True)
+        return len(claimed)
+
     async def _worker(self, name: str) -> None:
+        next_claim = 0.0
         while not self._stop.is_set():
             if not await self._enabled():
-                # Paused: no read, no ACK — events wait in the stream.
+                # Paused: no read, no claim, no ACK — events wait in the stream.
                 log.debug("writeback_consume_paused")
                 try:
                     await asyncio.wait_for(
@@ -101,6 +142,14 @@ class Consumer:
                 except TimeoutError:
                     pass
                 continue
+            if time.monotonic() >= next_claim:
+                next_claim = time.monotonic() + self.settings.WRITEBACK_CLAIM_INTERVAL_SECONDS
+                try:
+                    await self._retry_stale(name)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    log.warning("xautoclaim_failed", error=str(e))
             try:
                 resp = await self.redis.xreadgroup(
                     groupname=self.settings.WRITEBACK_GROUP,
@@ -126,14 +175,9 @@ class Consumer:
             for _stream, entries in resp or []:
                 for entry_id, raw_fields in entries:
                     eid = entry_id.decode() if isinstance(entry_id, bytes) else entry_id
-                    fields = {
-                        (k.decode() if isinstance(k, bytes) else k):
-                        (v.decode() if isinstance(v, bytes) else v)
-                        for k, v in raw_fields.items()
-                    }
-                    await self._handle_entry(eid, fields)
+                    await self._handle_entry(eid, _decode(raw_fields))
 
-    async def _handle_entry(self, entry_id: str, fields: dict[str, str]) -> None:
+    async def _handle_entry(self, entry_id: str, fields: dict[str, str], retry: bool = False) -> None:
         # Its own trace, LINKED to the chat turn that queued it: a writeback can
         # wait minutes behind a Graph throttle, which must not stretch the chat
         # trace (explainer §4.2, "a link rather than a parent").
@@ -147,10 +191,17 @@ class Consumer:
             se__op=fields.get("op") or None,
             enduser__id=fields.get("actor_email") or None,
         ):
-            await self._handle_entry_traced(entry_id, fields)
+            await self._handle_entry_traced(entry_id, fields, retry)
 
-    async def _handle_entry_traced(self, entry_id: str, fields: dict[str, str]) -> None:
-        attempt_key = f"writeback:attempts:{fields.get('request_id', entry_id)}"
+    async def _handle_entry_traced(
+        self, entry_id: str, fields: dict[str, str], retry: bool = False
+    ) -> None:
+        # Per row, not per request: a bulk insert queues one event per row under
+        # one request_id, and their retries must not share a counter.
+        attempt_key = (
+            f"writeback:attempts:{fields.get('request_id', entry_id)}"
+            f":{fields.get('table', '')}:{fields.get('pk', entry_id)}"
+        )
         try:
             event = self.processor.parse_event(fields)
         except InputError as e:
@@ -165,7 +216,16 @@ class Consumer:
             return
 
         try:
-            await self.processor.process_event(event)
+            await self.processor.process_event(event, retry=retry)
+            # Done (written, or skipped/denied/not found, where the workbook's
+            # copy stands): the row needs no more protection from the ingester
+            # beyond the grace period. A DLQ'd row keeps its mark until replayed
+            # or until the mark's age cap; see se_engine/sync/pending.py.
+            if fields.get("pk") is not None and event.table:
+                try:
+                    await mark_written(self.redis, event.table, fields["pk"], fields.get("mark"))
+                except Exception as e:  # noqa: BLE001 — the age cap clears it later
+                    log.warning("pending_mark_written_failed", table=event.table, error=str(e))
             await self.redis.delete(attempt_key)
             await self.redis.xack(
                 self.settings.WRITEBACK_STREAM, self.settings.WRITEBACK_GROUP, entry_id
@@ -214,7 +274,8 @@ class Consumer:
                     request_id=event.request_id, attempts=attempts,
                 )
             else:
-                # Do NOT ACK — Redis will redeliver after the group's pending timeout.
+                # Do NOT ACK: the entry stays pending and _claim_stale retries it
+                # once it has been idle for WRITEBACK_CLAIM_IDLE_MS.
                 log.warning(
                     "writeback_upstream_will_retry",
                     request_id=event.request_id, attempts=attempts, error=str(e),

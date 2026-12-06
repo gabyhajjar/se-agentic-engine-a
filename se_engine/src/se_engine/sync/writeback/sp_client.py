@@ -40,11 +40,18 @@ class SPClient:
         await sp.reset_facade()
 
     async def append_row(
-        self, file_id: str, sheet: str, row: dict[str, Any], request_id: str
+        self,
+        file_id: str,
+        sheet: str,
+        row: dict[str, Any],
+        request_id: str,
+        pk_column: str | None = None,
     ) -> dict[str, Any]:
         resp = await self._guard(
             sp.append_row(
-                file_id, AppendRowRequest(sheet=sheet, row=row), request_id=request_id
+                file_id,
+                AppendRowRequest(sheet=sheet, row=row, pk_column=pk_column),
+                request_id=request_id,
             )
         )
         return resp.model_dump(exclude_none=True)

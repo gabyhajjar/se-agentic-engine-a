@@ -62,6 +62,7 @@ class SPClient:
                     row_number=row_number,
                     column_header=column_header,
                     value=value,
+                    require_empty=True,  # rows may have moved since our download
                 ),
                 request_id=request_id,
             )

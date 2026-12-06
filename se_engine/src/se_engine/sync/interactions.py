@@ -97,6 +97,9 @@ class LegReport:
     candidates: int = 0
     delivered: int = 0
     suppressed: int = 0
+    # Direct messages not sent because notifications.dm_enabled is off (they
+    # stay due: no cooldown burned).
+    dm_off: int = 0
 
 
 def _tokens(value: Any) -> list[str]:
@@ -233,8 +236,11 @@ class InteractionsScanner:
     async def _run_leg(self, leg: str, request_id: str) -> LegReport:
         """One leg, fully isolated: an exception is logged, never raised."""
         handler = getattr(self, f"_leg_{leg}")
+        self._dm_off = 0
         try:
-            return await handler(request_id)
+            report = await handler(request_id)
+            report.dm_off = self._dm_off
+            return report
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -361,7 +367,8 @@ class InteractionsScanner:
                 f"or **reject handoff {hid}: <reason>**"
             )
 
-            await self._dm(to_email, "\n".join(parts), request_id)
+            if not await self._dm(to_email, "\n".join(parts), request_id):
+                continue
             await self._record_nudge("handoffannex", key)
             await self.audit.write(
                 request_id=request_id, action="interaction_handoff_annex",
@@ -461,7 +468,8 @@ class InteractionsScanner:
                     f"Reply: **new idea from insight {iid} for {first_sav}** "
                     "— or log an outreach with **log activity**."
                 )
-                await self._dm(owner, "\n".join(parts), request_id)
+                if not await self._dm(owner, "\n".join(parts), request_id):
+                    continue
                 for sav, _info in items:
                     await self._record_nudge("insightplay", f"insight:{iid}:{sav}")
                 await self.audit.write(
@@ -598,7 +606,8 @@ class InteractionsScanner:
             for to in recipients:
                 if not to:
                     continue
-                await self._dm(to, markdown, request_id)
+                if not await self._dm(to, markdown, request_id):
+                    continue
                 await self.audit.write(
                     request_id=request_id, action="interaction_gap_matchmaker",
                     result="ok", resource=key, payload={**payload, "to": to},
@@ -727,7 +736,8 @@ class InteractionsScanner:
             parts.append("")
             parts.append(f"Reply: **new creation idea for {sav_id}**")
 
-            await self._dm(owner, "\n".join(parts), request_id)
+            if not await self._dm(owner, "\n".join(parts), request_id):
+                continue
             await self._record_nudge("expradar", key)
             await self.audit.write(
                 request_id=request_id, action="interaction_expansion_radar",
@@ -830,7 +840,8 @@ class InteractionsScanner:
             for to in recipients:
                 if not to:
                     continue
-                await self._dm(to, markdown, request_id)
+                if not await self._dm(to, markdown, request_id):
+                    continue
                 await self.audit.write(
                     request_id=request_id, action="interaction_deal_guard",
                     result="ok", resource=key, payload={**payload, "to": to},
@@ -896,7 +907,8 @@ class InteractionsScanner:
                 for to in recipients:
                     if not to:
                         continue
-                    await self._dm(to, markdown, request_id)
+                    if not await self._dm(to, markdown, request_id):
+                        continue
                     await self.audit.write(
                         request_id=request_id, action="interaction_booth_gate",
                         result="ok", resource=key, payload={**payload, "to": to},
@@ -1119,7 +1131,14 @@ class InteractionsScanner:
             await self._setting("notifications.governance_space_id", "") or ""
         )
 
-    async def _dm(self, to_email: str, markdown: str, request_id: str) -> None:
+    async def _dm(self, to_email: str, markdown: str, request_id: str) -> bool:
+        """Queue a direct message, only when ``notifications.dm_enabled`` is on
+        (default off, as for the rules engine and signals). Returns whether it
+        was queued: callers burn the cooldown and audit only on True."""
+        if not bool(await self._setting("notifications.dm_enabled", False)):
+            log.info("interaction_dm_skipped_dm_disabled", request_id=request_id)
+            self._dm_off = getattr(self, "_dm_off", 0) + 1
+            return False
         await self.redis.xadd(
             self.outgoing_stream,
             {"request_id": request_id, "to_person_email": to_email,
@@ -1127,6 +1146,7 @@ class InteractionsScanner:
              "ts": datetime.now(timezone.utc).isoformat()},
             maxlen=self.outgoing_maxlen, approximate=True,
         )
+        return True
 
     async def _post_space(
         self, space_id: str, markdown: str, request_id: str

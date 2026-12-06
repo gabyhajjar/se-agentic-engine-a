@@ -25,7 +25,6 @@ audit, no writeback events.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -33,8 +32,8 @@ from typing import Any
 import structlog
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from se_engine import telemetry
 from se_engine.audit import write_audit_event
+from .pending import clear_pending, enqueue_writeback, mark_pending
 from se_engine.secure_query import (
     CoercionError,
     IdentifierError,
@@ -183,24 +182,21 @@ class BulkInserter:
                 resource=f"table:{entry.internal_name}:write",
                 payload={"table": entry.internal_name, "rows": len(rows), "pks": pks},
             )
-            await db.commit()
+            wb_marks = await mark_pending(self.redis, entry.internal_name, pks)
+            try:
+                await db.commit()
+            except BaseException:
+                await clear_pending(self.redis, entry.internal_name, pks, wb_marks)
+                raise
 
         # Emit writeback events AFTER commit succeeds — one per row, because
         # the writeback processor (sync/writeback/processor.py) is row-oriented.
         ts = datetime.now(timezone.utc).isoformat()
-        for row in out_rows:
-            await self.redis.xadd(
-                WRITEBACK_STREAM,
-                telemetry.with_trace_context({
-                    "request_id": request_id,
-                    "actor_email": actor_email,
-                    "table": entry.internal_name,
-                    "op": "insert",
-                    "row": json.dumps(row, default=str),
-                    "ts": ts,
-                }),
-                maxlen=self.writeback_maxlen,
-                approximate=True,
+        for row, pk, mark in zip(out_rows, pks, wb_marks):
+            await enqueue_writeback(
+                self.redis, request_id=request_id, actor_email=actor_email,
+                table=entry.internal_name, op="insert", row=row, pk=pk,
+                maxlen=self.writeback_maxlen, mark=mark, ts=ts,
             )
         log.info(
             "bulk_insert_committed",

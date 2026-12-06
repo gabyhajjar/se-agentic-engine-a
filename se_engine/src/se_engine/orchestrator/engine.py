@@ -37,8 +37,10 @@ from se_engine.actions import (
 from se_engine.audit import AuditWriter
 from se_engine.authz import Authz
 from .circuit_client import CircuitClient
+from .memory import LocalMemory, as_messages, lookups_note, router_context, tool_line
 from se_engine.config import Settings
 from se_engine.prompt_store import get_prompt_store
+from se_engine.runtime_settings import DEFINITIONS, effective_default
 from .errors import CircuitGatewayError, CircuitRateLimited
 from se_engine.secure_query.registry import TableRegistry
 from se_engine import telemetry
@@ -156,6 +158,32 @@ _ROUTER_SYSTEM_PROMPT = (
     "build dashboards)."
 )
 
+# Added only when earlier turns are shown (memory modes other than "circuit"),
+# so the "circuit" mode keeps the original router prompt exactly.
+_ROUTER_CONTEXT_RULE = (
+    " Earlier turns are shown: classify ONLY the latest message, and use them "
+    "to understand short replies: 'yes', 'go ahead', 'do it', 'confirm', 'the "
+    "first one' continue the previous request with the same intent (agreeing to "
+    "a proposed change is write; picking from a list continues what the list was "
+    "for); 'thanks' or 'ok' after a finished task is chitchat."
+)
+
+_NEXT_STEP_CUE = (
+    "Continue with the remaining part of my request, using the tools you have "
+    "now. The earlier part is done: do not repeat it."
+)
+
+_STEP_PART = {"dashboard": "build the dashboard or chart", "write": "record the change",
+              "read": "look up the answer"}
+
+
+def _next_step_cue(toolset: str, user_text: str) -> str:
+    part = _STEP_PART.get(toolset, f"do the {toolset} part")
+    return (
+        f'Now {part} that my request asked for: "{user_text[:400]}". '
+        "The earlier part is done: do not repeat it."
+    )
+
 _DEFAULT_CHITCHAT_REPLY = (
     "Hi! I'm the SE Engine assistant. Ask me anything about the team's pilot "
     "data — pipeline, activities, TAC cases, partners, events — or tell me what "
@@ -264,11 +292,15 @@ def _compact_tool_traffic(messages: list[dict[str, Any]]) -> None:
 
 
 def _poisoned_session_error(e: Exception) -> bool:
-    """A 400 invalid_request_error about the replayed messages array is the
-    signature of a corrupt/overgrown CIRCUIT server-side session — retrying
-    on the same session can never succeed."""
+    """A 400 that retrying on the same CIRCUIT session can never fix:
+    - invalid_request_error about the replayed messages array: a corrupt or
+      overgrown server-side session;
+    - "list index out of range": CIRCUIT does not know the session id (it
+      expired or was dropped on its side while our Redis still holds it)."""
     s = str(e)
-    return "400" in s and ("messages[" in s or "invalid_request_error" in s)
+    return "400" in s and (
+        "messages[" in s or "invalid_request_error" in s or "list index out of range" in s
+    )
 
 
 def _canonical_args(name: str, args: dict[str, Any]) -> str:
@@ -316,6 +348,21 @@ class Orchestrator:
         self.prompt_store = get_prompt_store(
             settings.SYSTEM_PROMPT_PATH, settings.DEFAULT_SYSTEM_PROMPT
         )
+        # Our own record of each chat (see memory.py). Always written; used for
+        # the model's context in memory mode "local" and for the router in
+        # every mode except the original "circuit".
+        self.memory = LocalMemory(
+            redis, settings.SESSION_KEY_PREFIX, settings.SESSION_TTL_HOURS * 3600
+        )
+
+    async def _setting(self, key: str) -> Any:
+        """A runtime setting; without a settings client, its env/code default."""
+        if self.runtime is not None:
+            try:
+                return await self.runtime.get(key)
+            except Exception as e:
+                log.warning("runtime_setting_read_failed", key=key, error=str(e))
+        return effective_default(DEFINITIONS[key])
 
     # ────────── public entry ──────────
 
@@ -329,10 +376,12 @@ class Orchestrator:
             conversation_id=entry.get("webex_thread_id") or None,
             actor_email=entry.get("person_email") or None,
             user_text=entry.get("text"),
-        ) as (span, _usage):
-            await self._handle(entry, span)
+        ) as (span, usage):
+            await self._handle(entry, span, usage)
 
-    async def _handle(self, entry: dict[str, str], span: telemetry.Span) -> None:
+    async def _handle(
+        self, entry: dict[str, str], span: telemetry.Span, usage: Any = None
+    ) -> None:
         start = time.perf_counter()
         request_id = entry.get("request_id") or ""
         person_email = entry.get("person_email") or ""
@@ -414,6 +463,8 @@ class Orchestrator:
                 payload={
                     "text_length_in": len(text_body),
                     "text_length_out": len(reply),
+                    # What this message cost: every CIRCUIT call made for it.
+                    **_usage_payload(usage, start),
                 },
             )
         except CircuitRateLimited as e:
@@ -495,7 +546,7 @@ class Orchestrator:
     # ────────── router ──────────
 
     async def _route(
-        self, request_id: str, user_text: str
+        self, request_id: str, user_text: str, router_text: str | None = None
     ) -> tuple[str, list[str], str | None]:
         """One cheap classification call. Uses `complete_internal`, so NO
         session_id is sent and the returned one is NOT persisted — the router is
@@ -503,8 +554,9 @@ class Orchestrator:
         with genai.llm_tier("router"):
             resp = await self.circuit.complete_internal(
                 messages=[
-                    {"role": "system", "content": _ROUTER_SYSTEM_PROMPT},
-                    {"role": "user", "content": user_text},
+                    {"role": "system", "content": _ROUTER_SYSTEM_PROMPT
+                     + (_ROUTER_CONTEXT_RULE if router_text and router_text != user_text else "")},
+                    {"role": "user", "content": router_text or user_text},
                 ],
                 model=self._model_for("router"),
                 request_id=request_id,
@@ -528,10 +580,28 @@ class Orchestrator:
         actor_email: str,
         display_name: str | None = None,
     ) -> str:
-        intent, plan, router_reply = await self._route(request_id, user_text)
+        mode = await self._setting("chat.memory_mode")
+        thread = session.webex_thread_id
+        turns = await self.memory.load(thread, int(await self._setting("chat.memory_budget_chars")))
+        router_text = None if mode == "circuit" else router_context(turns, user_text)
+        if mode == "local" and session.circuit_session_id:
+            # Memory is kept here now: let go of the CIRCUIT session, so that a
+            # switch back starts a new one seeded with this conversation, not
+            # an old one that misses every turn made in local mode.
+            await self.sessions.reset_circuit_session(session)
+        # Hand the conversation so far to the model whenever CIRCUIT holds none
+        # of it: always in local mode, and in a CIRCUIT mode when this thread has
+        # no CIRCUIT session (switched from local, or CIRCUIT dropped it). Every
+        # mode records the turns, so the memory mode can be changed in the
+        # portal while chats are open. A new conversation has nothing to seed.
+        seed = mode == "local" or not session.circuit_session_id
+        intent, plan, router_reply = await self._route(request_id, user_text, router_text)
+        telemetry.current_span().set_attribute("se.memory_mode", mode)
         if intent == "chitchat":
             # Direct reply, NO tool loop.
-            return router_reply or _DEFAULT_CHITCHAT_REPLY
+            reply = router_reply or _DEFAULT_CHITCHAT_REPLY
+            await self.memory.append(thread, user_text, reply, [])
+            return reply
 
         # One conversation thread shared across the ordered sub-tasks. The
         # current date is injected here because the prompts instruct the model
@@ -558,18 +628,32 @@ class Orchestrator:
                     " confirm their own email. Address them by first name when"
                     " greeting; when they say 'my' (my deals, my activities,"
                     " my cases), filter owner columns by their email."
-                ),
+                ) + (lookups_note(turns) if seed else ""),
             },
+            *(as_messages(turns) if seed else []),
             {"role": "user", "content": user_text},
         ]
         replies: list[str] = []
+        turn_log: list[str] = []
+        # circuit_delta: once CIRCUIT holds the session, send only what it has
+        # not seen yet (it replays the stored history itself).
+        delta: dict[str, Any] = {"sent": 1 if session.circuit_session_id else 0}
+        if not seed and turns:
+            # Kept in case CIRCUIT drops the session during this turn.
+            delta["reseed"] = (as_messages(turns), lookups_note(turns))
         for step, toolset in enumerate(plan, start=1):
+            if step > 1 and mode == "circuit_delta" and session.circuit_session_id:
+                # CIRCUIT already holds the request and step 1; this step adds no
+                # message of its own, so say which part comes now (a bare
+                # "continue" left the dashboard step answering with a table).
+                messages.append({"role": "user", "content": _next_step_cue(toolset, user_text)})
             with telemetry.tracer.start_as_current_span(
                 f"subtask {toolset}",
                 attributes={"se.toolset": toolset, "se.plan.step": step},
             ), genai.llm_tier(toolset):
                 sub_reply = await self._run_subtask(
-                    request_id, session, ctx, toolset, messages, actor_email
+                    request_id, session, ctx, toolset, messages, actor_email,
+                    mode=mode, delta=delta, turn_log=turn_log,
                 )
             # A later sub-task that has nothing to add returns the "(empty
             # reply)" placeholder — joining it into a real reply reads as a
@@ -582,7 +666,10 @@ class Orchestrator:
             # and bloat the context turn over turn — the results survive as
             # text, the fragile wire format does not.
             _compact_tool_traffic(messages)
-        return "\n\n".join(replies) if replies else "(empty reply)"
+            delta["sent"] = len(messages)
+        reply = "\n\n".join(replies) if replies else "(empty reply)"
+        await self.memory.append(thread, user_text, reply, turn_log)
+        return reply
 
     async def _run_subtask(
         self,
@@ -592,6 +679,9 @@ class Orchestrator:
         toolset: str,
         messages: list[dict[str, Any]],
         actor_email: str,
+        mode: str = "circuit",
+        delta: dict[str, int] | None = None,
+        turn_log: list[str] | None = None,
     ) -> str:
         """One scoped tool loop: only `toolset`'s actions are exposed; bounded by
         the per-toolset MAX_TURNS; anti-loop dedup on repeated identical calls; and
@@ -608,11 +698,26 @@ class Orchestrator:
         sub_span.set_attribute("se.max_turns", max_turns)
         for _turn in range(max_turns):
             sub_span.set_attribute("se.turns_used", _turn + 1)
+            if mode == "local":
+                session_id = None
+                payload = messages
+            elif mode == "circuit_delta" and session.circuit_session_id and delta is not None:
+                session_id = session.circuit_session_id
+                if len(messages) <= delta["sent"]:
+                    # Nothing new since CIRCUIT's last call: the next step of a
+                    # plan (write, then dashboard) adds no message of its own.
+                    # An empty request would fail, and a failure resets the
+                    # session (conversation memory lost): say what comes next.
+                    messages.append({"role": "user", "content": _NEXT_STEP_CUE})
+                payload = messages[delta["sent"]:]
+            else:
+                session_id = session.circuit_session_id
+                payload = messages
             try:
                 resp = await self.circuit.complete(
-                    messages=messages,
+                    messages=payload,
                     tools=tools,
-                    session_id=session.circuit_session_id,
+                    session_id=session_id,
                     actor_email=actor_email,
                     request_id=request_id,
                     model=model,
@@ -624,7 +729,7 @@ class Orchestrator:
                 # permanently, for that user. Reset the session binding and
                 # retry once fresh: cross-turn memory is lost, but the local
                 # messages array still carries this turn's full context.
-                if session.circuit_session_id and _poisoned_session_error(e):
+                if session_id and _poisoned_session_error(e):
                     log.warning(
                         "circuit_session_reset",
                         request_id=request_id,
@@ -633,6 +738,12 @@ class Orchestrator:
                     )
                     await self.sessions.reset_circuit_session(session)
                     sub_span.add_event("circuit_session_reset", {"error": str(e)[:160]})
+                    if delta is not None and delta.get("reseed"):
+                        # The new session would know only this turn: give it
+                        # the conversation so far, once.
+                        history, note = delta.pop("reseed")
+                        messages[0] = {**messages[0], "content": messages[0]["content"] + note}
+                        messages[1:1] = history
                     resp = await self.circuit.complete(
                         messages=messages,
                         tools=tools,
@@ -643,8 +754,11 @@ class Orchestrator:
                     )
                 else:
                     raise
-            # Only the main loop persists circuit_session_id (the router never does).
-            if resp.session_id:
+            if delta is not None:
+                delta["sent"] = len(messages)
+            # Only the main loop persists circuit_session_id (the router never
+            # does), and only when CIRCUIT holds the memory.
+            if resp.session_id and mode != "local":
                 await self.sessions.set_circuit_session_id(session, resp.session_id)
 
             if not resp.tool_calls:
@@ -698,6 +812,8 @@ class Orchestrator:
                     with genai.tool_span(name, tc.get("id"), args) as tool_span:
                         tool_result = await self._dispatch_tool(name, args, ctx)
                         genai.record_tool_result(tool_span, tool_result)
+                    if turn_log is not None:
+                        turn_log.append(tool_line(name, args, tool_result))
                     # Observing a mutation RESULT (ok or error) satisfies the write
                     # stop-condition — the agent may now truthfully report outcome.
                     if name in _MUTATING_ACTIONS:
@@ -755,6 +871,19 @@ class Orchestrator:
                 maxlen=self.settings.REDIS_STREAM_OUTGOING_MAXLEN,
                 approximate=True,
             )
+
+
+def _usage_payload(usage: Any, start: float) -> dict[str, Any]:
+    """Token and call totals of one message, for its audit row."""
+    if usage is None:
+        return {}
+    return {
+        "input_tokens": usage.input_tokens,
+        "output_tokens": usage.output_tokens,
+        "llm_calls": usage.llm_calls,
+        "tool_calls": usage.tool_calls,
+        "duration_ms": int((time.perf_counter() - start) * 1000),
+    }
 
 
 def _redact_text(entry: dict[str, str]) -> dict[str, str]:

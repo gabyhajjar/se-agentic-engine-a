@@ -9,3 +9,5 @@ AGENTS.md
 **/.venv
 **/node_modules
 services/admin-portal/ui/dist
+se_engine/tests
+evals

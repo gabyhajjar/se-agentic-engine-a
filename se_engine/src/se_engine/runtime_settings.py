@@ -91,6 +91,33 @@ _DEFS: tuple[SettingDef, ...] = (
         description="Maximum tool-loop turns the orchestrator runs per user message.",
     ),
     SettingDef(
+        key="chat.memory_mode", value_type="str", default="circuit",
+        choices=("circuit", "circuit_delta", "local"), env_var="CHAT_MEMORY_MODE",
+        category="chat",
+        description=(
+            "Where the bot's conversation memory lives. circuit (original): "
+            "CIRCUIT's session, with the whole request sent again on every model "
+            "call; costs grow fast in long chats, and short replies like 'yes' "
+            "are taken as small talk. circuit_delta: CIRCUIT's session, sending "
+            "only what it has not seen; full memory at about half the tokens "
+            "(a prompt change reaches only new chats). local: the recent turns "
+            "are kept here, up to chat.memory_budget_chars, no CIRCUIT session; "
+            "flat cost, but a long chat forgets its start. Both new modes show "
+            "the router the last exchange. Safe to change while chats are open."
+        ),
+    ),
+    SettingDef(
+        key="chat.memory_budget_chars", value_type="int", default=8000,
+        min_value=1000, max_value=40000, env_var="CHAT_MEMORY_BUDGET_CHARS",
+        category="chat",
+        description=(
+            "How much of the recent conversation goes with each model call in "
+            "memory mode local (about 4 characters per token), and when a new "
+            "CIRCUIT session is handed the conversation. At 8000, a 15-turn chat "
+            "had forgotten its first turns by turn 12."
+        ),
+    ),
+    SettingDef(
         key="chat.default_model", value_type="str", default="gemini-3.1-flash-lite",
         env_var="DEFAULT_MODEL", choices_env="CIRCUIT_ALLOWED_MODELS",
         category="chat",
@@ -156,6 +183,16 @@ _DEFS: tuple[SettingDef, ...] = (
         description=(
             "Fictional TAC-manager identity RECORDED on the case "
             "(escalation_path / cc list) — never used for delivery."
+        ),
+    ),
+    SettingDef(
+        key="notifications.allowed_email_domains", value_type="str",
+        default="cisco.com", category="notifications",
+        description=(
+            "Semicolon-separated domains that addresses typed in chat may use "
+            "(e.g. people added to a case space). Addresses configured in these "
+            "settings are always allowed. Keeps the assistant from adding "
+            "outside people to rooms about customer cases."
         ),
     ),
     SettingDef(

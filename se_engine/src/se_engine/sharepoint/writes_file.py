@@ -53,6 +53,8 @@ from .schemas import (
     WriteRowResponse,
 )
 
+from .formula_guard import row_still_waiting, set_cell as set_text_safe
+
 log = structlog.get_logger(__name__)
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -277,6 +279,14 @@ def _find_row_by_pk(ws: Worksheet, pk_col: int, pk_value: object) -> int | None:
     return None
 
 
+class _AlreadyPresent(Exception):
+    """Raised inside a mutation to stop before the upload: nothing to write."""
+
+    def __init__(self, row: int) -> None:
+        super().__init__(row)
+        self.row = row
+
+
 def _first_empty_row(ws: Worksheet) -> int:
     """First worksheet row with no values (scanning from the bottom up)."""
     last = ws.max_row
@@ -330,6 +340,18 @@ class FileWriteOps:
         )
         return resp.json().get("eTag") or resp.headers.get("ETag")
 
+    @staticmethod
+    def _apply_edit(
+        data: bytes, mutate: Callable[[Workbook], object], preserve_ext_dvs: bool
+    ) -> tuple[object, bytes]:
+        ext_dvs = _capture_ext_dvs(data) if preserve_ext_dvs else {}
+        wb = load_workbook(io.BytesIO(data))
+        result = mutate(wb)
+        out = io.BytesIO()
+        wb.save(out)
+        body = _reinject_ext_dvs(out.getvalue(), ext_dvs) if ext_dvs else out.getvalue()
+        return result, body
+
     async def edit_workbook(
         self,
         file_id: str,
@@ -353,12 +375,10 @@ class FileWriteOps:
         last_exc: Exception | None = None
         for attempt in range(MAX_CONFLICT_RETRIES):
             data, etag = await self._download(file_id, request_id)
-            ext_dvs = _capture_ext_dvs(data) if preserve_ext_dvs else {}
-            wb = load_workbook(io.BytesIO(data))
-            result = mutate(wb)
-            out = io.BytesIO()
-            wb.save(out)
-            body = _reinject_ext_dvs(out.getvalue(), ext_dvs) if ext_dvs else out.getvalue()
+            # Load, edit and save off the event loop (CPU-bound on a large file).
+            result, body = await asyncio.to_thread(
+                self._apply_edit, data, mutate, preserve_ext_dvs
+            )
             try:
                 new_etag = await self._upload(
                     file_id, body, etag, request_id
@@ -413,16 +433,25 @@ class FileWriteOps:
     ) -> AppendRowResponse:
         def mutate(ws: Worksheet) -> int:
             headers = _headers(ws)
+            key = req.row.get(req.pk_column) if req.pk_column in headers else None
+            if key not in (None, ""):
+                existing = _find_row_by_pk(ws, headers.index(req.pk_column) + 1, key)
+                if existing is not None:
+                    raise _AlreadyPresent(existing)
             target = _first_empty_row(ws)
             for i, h in enumerate(headers, start=1):
                 if not h:
                     continue
                 v = req.row.get(h)
                 if v is not None:
-                    ws.cell(row=target, column=i, value=v)
+                    set_text_safe(ws, target, i, v)
             return target
 
-        target_row, etag = await self.edit(file_id, req.sheet, mutate, request_id)
+        try:
+            target_row, etag = await self.edit(file_id, req.sheet, mutate, request_id)
+        except _AlreadyPresent as e:
+            log.info("append_skipped_already_present", sheet=req.sheet, row_number=e.row - 2)
+            return AppendRowResponse(ok=True, row_number=e.row - 2, already_present=True)
         return AppendRowResponse(ok=True, row_number=int(target_row) - 2, etag=etag)
 
     async def update_row(
@@ -436,7 +465,7 @@ class FileWriteOps:
                     f"no row with {req.pk_column!r} == {req.pk_value!r}"
                 )
             for header, value in req.changes.items():
-                ws.cell(row=rownum, column=_col_index(ws, header), value=value)
+                set_text_safe(ws, rownum, _col_index(ws, header), value)
 
         _, etag = await self.edit(file_id, req.sheet, mutate, request_id)
         return WriteRowResponse(ok=True, etag=etag)
@@ -461,7 +490,11 @@ class FileWriteOps:
     ) -> WriteRowResponse:
         def mutate(ws: Worksheet) -> None:
             col = _col_index(ws, req.column_header)
-            ws.cell(row=req.row_number, column=col, value=req.value)
+            if req.require_empty:
+                row = [c.value for c in ws[req.row_number]] if req.row_number <= ws.max_row else []
+                if not row_still_waiting(row, col - 1):
+                    raise Upstream(409, f"row {req.row_number} changed since download")
+            set_text_safe(ws, req.row_number, col, req.value)
 
         _, etag = await self.edit(file_id, req.sheet, mutate, request_id)
         return WriteRowResponse(ok=True, etag=etag)
@@ -722,7 +755,7 @@ class FileWriteOps:
         (workbook-API cell writes). A read (download); always works, even while
         the file is open in Excel."""
         data, _ = await self._download(file_id, request_id)
-        wb = load_workbook(io.BytesIO(data))
+        wb = await asyncio.to_thread(load_workbook, io.BytesIO(data))
         try:
             names = set(wb.defined_names.keys())
         except AttributeError:  # older openpyxl mapping API

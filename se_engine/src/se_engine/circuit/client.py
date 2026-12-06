@@ -180,12 +180,17 @@ class CircuitClient:
             await asyncio.sleep(0.5)
             resp = await self._raw_post(url, headers, body)
             if 500 <= resp.status_code < 600:
-                raise Upstream(resp.status_code, resp.text)
+                raise Upstream(resp.status_code, self._scrub(resp.text))
 
         if resp.status_code >= 400:
-            raise Upstream(resp.status_code, resp.text)
+            raise Upstream(resp.status_code, self._scrub(resp.text))
 
         return resp
+
+    def _scrub(self, text: str) -> str:
+        """The exact key, whatever form the echo takes (errors.redact covers the field)."""
+        key = self.settings.CIRCUIT_APPKEY
+        return text.replace(key, "[redacted]") if key else text
 
     async def _raw_post(
         self, url: str, headers: dict[str, str], body: dict[str, object]

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 import structlog
@@ -14,6 +16,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from . import metrics
 from se_engine.audit import AuditWriter
 from se_engine.authz import AuthzClient
+from se_engine.sync.schema_writer import _quote
 from .errors import InputError, NotFound, Throttled, Upstream
 from .sp_client import SPClient
 
@@ -21,6 +24,15 @@ log = structlog.get_logger(__name__)
 
 
 VERB_BY_OP = {"insert": "write", "update": "write", "delete": "delete"}
+
+
+def _cell(value: Any) -> Any:
+    """A database value as the workbook gets it (same forms the events carried)."""
+    if isinstance(value, Decimal):
+        return int(value) if value == value.to_integral_value() else float(value)
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    return value
 
 
 @dataclass
@@ -91,7 +103,7 @@ class Processor:
             ts=fields.get("ts", ""),
         )
 
-    async def process_event(self, event: WritebackEvent) -> ProcessResult:
+    async def process_event(self, event: WritebackEvent, retry: bool = False) -> ProcessResult:
         resource_key = f"table:{event.table}"
         start = time.perf_counter()
         try:
@@ -131,7 +143,22 @@ class Processor:
                 )
                 return ProcessResult("denied", f"missing permission {verb} on {resource}")
 
-            await self._dispatch_op(table, event)
+            if event.op in ("insert", "update") and table.header_by_name:
+                current = await self._current_values(table, event)
+                if current is None:
+                    # Deleted in the database since this event was queued: its
+                    # own delete event takes care of the workbook.
+                    metrics.events_total.labels(op=event.op, result="skipped").inc()
+                    await self.audit.write(
+                        request_id=event.request_id, action="writeback_skipped",
+                        result="ok", resource=resource_key, actor_email=event.actor_email,
+                        payload={"op": event.op, "reason": "row no longer in database",
+                                 "pk_value": event.row.get(table.pk_column)},
+                    )
+                    return ProcessResult("skipped", "row_deleted")
+                event.row = current
+
+            await self._dispatch_op(table, event, retry)
 
             pk_value = event.row.get(table.pk_column)
             metrics.events_total.labels(op=event.op, result="ok").inc()
@@ -164,11 +191,15 @@ class Processor:
                 time.perf_counter() - start
             )
 
-    async def _dispatch_op(self, table: TableInfo, event: WritebackEvent) -> None:
+    async def _dispatch_op(self, table: TableInfo, event: WritebackEvent, retry: bool = False) -> None:
         if event.op == "insert":
             sheet_row = {table.header(k): v for k, v in event.row.items()}
+            # Keyed append on a retry: the first try may have landed before it
+            # failed (a timeout, a crash before the ACK). Only retries pay for
+            # the check (in table mode it reads the whole table).
             await self.sp.append_row(
-                table.sharepoint_file_id, table.sheet_name, sheet_row, event.request_id
+                table.sharepoint_file_id, table.sheet_name, sheet_row, event.request_id,
+                pk_column=table.header(table.pk_column) if retry else None,
             )
         elif event.op == "update":
             pk_value = event.row.get(table.pk_column)
@@ -205,6 +236,31 @@ class Processor:
             )
         else:
             raise InputError(f"unsupported op {event.op!r}")
+
+    async def _current_values(self, table: TableInfo, event: WritebackEvent) -> dict[str, Any] | None:
+        """The row as the database holds it NOW, for the columns this event
+        writes (the whole row for an insert). Writing current values instead of
+        the event's own makes a late retry harmless: when update A fails, update
+        B succeeds and A is retried minutes later, A must not put back older
+        values. None when the row is gone."""
+        pk_value = event.row.get(table.pk_column)
+        if pk_value is None:
+            return dict(event.row)  # the op itself reports the missing key
+        names = list(table.header_by_name) if event.op == "insert" else [
+            c for c in event.row if c in table.header_by_name
+        ]
+        if table.pk_column not in names:
+            names.append(table.pk_column)
+        sql = text(
+            f"SELECT {', '.join(_quote(c) for c in names)} "
+            f"FROM data.{_quote(table.internal_name)} "
+            f"WHERE {_quote(table.pk_column)}::text = :pk"
+        )
+        async with self.factory() as db:
+            row = (await db.execute(sql, {"pk": str(pk_value)})).mappings().first()
+        if row is None:
+            return None
+        return {k: _cell(v) for k, v in row.items()}
 
     async def _load_table_info(self, internal_name: str) -> TableInfo | None:
         async with self.factory() as db:

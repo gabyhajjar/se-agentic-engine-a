@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     OUTGOING_STREAM: str = "queue:outgoing"
     OUTGOING_GROUP: str = "bot-adapter"
     DLQ_OUTGOING: str = "dlq:queue:outgoing"
+    # Messages older than this are dropped (ACKed, logged), not sent: a reply
+    # or nudge queued while the bot was off, or behind a long outage, would
+    # otherwise reach people as a burst of stale messages when it comes back.
+    OUTGOING_MAX_AGE_SECONDS: int = 1800
     # Per-message dedup keys: f"{SEEN_KEY_PREFIX}{webex_message_id}". One key
     # PER id (not a shared set) — see Streams.seen_message for why.
     SEEN_KEY_PREFIX: str = "seen:webex:"

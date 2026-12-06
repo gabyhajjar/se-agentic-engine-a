@@ -240,6 +240,7 @@ def build_supervisor(
         ingester_settings, session_factory, ingester_sp, audit, schema_writer,
         dictionary=dictionary_validator,
         ragaas_redis=redis,  # P8-7 R2.3: post-commit reference events
+        redis=redis,  # pending-writeback marks: rows the ingest must leave alone
     )
     ingester_consumer = IngesterConsumer(
         ingester_settings, redis, pipeline, consumer_name=consumer_name

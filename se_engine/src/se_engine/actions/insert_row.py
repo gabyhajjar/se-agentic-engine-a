@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import Any
 
 import structlog
 from pydantic import BaseModel, ConfigDict
 
-from se_engine import telemetry
 from se_engine.audit import write_audit_event
 from se_engine.secure_query import build_insert, next_surrogate_pk, validate_row
+from se_engine.sync.pending import clear_pending, enqueue_writeback, mark_pending
 from .registry import ActionContext, ActionMeta, register_action
 
 log = structlog.get_logger(__name__)
@@ -80,24 +79,19 @@ async def insert_row_handler(
             resource=f"table:{input.table}:write",
             payload={"table": input.table, "op": "insert", "pk_value": pk_value},
         )
-        await db.commit()
+        [wb_mark] = await mark_pending(ctx.redis, input.table, [pk_value])
+        try:
+            await db.commit()
+        except BaseException:
+            await clear_pending(ctx.redis, input.table, [pk_value], [wb_mark])
+            raise
 
     # Emit writeback event AFTER commit succeeds. We enqueue `row` (with any
     # server-assigned PK), NOT the raw LLM input — otherwise a surrogate id
     # would never reach the SharePoint cell.
-    import json
-    await ctx.redis.xadd(
-        "queue:writeback",
-        telemetry.with_trace_context({
-            "request_id": ctx.request_id,
-            "actor_email": ctx.actor_email,
-            "table": input.table,
-            "op": "insert",
-            "row": json.dumps(row, default=str),
-            "ts": datetime.now(timezone.utc).isoformat(),
-        }),
-        maxlen=ctx.writeback_maxlen,
-        approximate=True,
+    await enqueue_writeback(
+        ctx.redis, request_id=ctx.request_id, actor_email=ctx.actor_email,
+        table=input.table, op="insert", row=row, pk=pk_value, maxlen=ctx.writeback_maxlen, mark=wb_mark,
     )
     # P8-7 R2.3: chat writes NEVER re-surface in the sheet-ingest diff (their
     # _row_hash is already current), so the RAGaaS reference event MUST be

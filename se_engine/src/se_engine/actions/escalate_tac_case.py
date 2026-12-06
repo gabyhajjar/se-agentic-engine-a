@@ -10,18 +10,17 @@ recorded on the case comes from ``notifications.tac_manager_record_email``.
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from typing import Any
 
 import structlog
 from pydantic import BaseModel, ConfigDict
 
-from se_engine import telemetry
 from se_engine.audit import write_audit_event
 from se_engine.secure_query import QueryTableInput, build_update
 from se_engine.secure_query.builders import build_select
 from se_engine.secure_query.builders import run as run_query
+from se_engine.sync.pending import clear_pending, enqueue_writeback, mark_pending
 from ._shared import (
     SEVERITY_DISPLAY,
     STATUS_DISPLAY,
@@ -130,21 +129,18 @@ async def escalate_tac_case_handler(
                 "note": (input.note or "")[:256] or None,
             },
         )
-        await db.commit()
+        [wb_mark] = await mark_pending(ctx.redis, _TABLE, [input.case_id])
+        try:
+            await db.commit()
+        except BaseException:
+            await clear_pending(ctx.redis, _TABLE, [input.case_id], [wb_mark])
+            raise
 
     # SharePoint writeback (same shape as update_row).
-    await ctx.redis.xadd(
-        "queue:writeback",
-        telemetry.with_trace_context({
-            "request_id": ctx.request_id,
-            "actor_email": ctx.actor_email,
-            "table": _TABLE,
-            "op": "update",
-            "row": json.dumps({entry.pk_column: input.case_id, **changes}, default=str),
-            "ts": now.isoformat(),
-        }),
-        maxlen=ctx.writeback_maxlen,
-        approximate=True,
+    await enqueue_writeback(
+        ctx.redis, request_id=ctx.request_id, actor_email=ctx.actor_email,
+        table=_TABLE, op="update", row={entry.pk_column: input.case_id, **changes},
+        pk=input.case_id, maxlen=ctx.writeback_maxlen, mark=wb_mark, ts=now.isoformat(),
     )
     from se_engine.ragaas.enqueue import enqueue_row_event
     await enqueue_row_event(

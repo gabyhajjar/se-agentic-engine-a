@@ -23,6 +23,14 @@ from .streams import Streams
 
 log = structlog.get_logger(__name__)
 
+
+def _age_seconds(entry_id: str) -> float | None:
+    """A stream entry id starts with the millisecond time it was added."""
+    try:
+        return time.time() - int(str(entry_id).split("-", 1)[0]) / 1000
+    except ValueError:
+        return None
+
 # Webex rejects markdown over ~7439 chars with a 400, which would DLQ the
 # reply and leave the bot silent. Stay comfortably under it and split.
 MAX_MARKDOWN_CHARS = 7000
@@ -149,6 +157,16 @@ class WebexSend:
             for k, v in raw_fields.items()
         }
         request_id = fields.get("request_id", entry_id)
+        age = _age_seconds(entry_id)
+        max_age = getattr(self.settings, "OUTGOING_MAX_AGE_SECONDS", 1800)
+        if age is not None and age > max_age:
+            log.warning("outgoing_dropped_stale", entry_id=entry_id, request_id=request_id,
+                        age_seconds=int(age), max_age_seconds=max_age)
+            # Kept in the DLQ (portal: Queues) so an admin can still resend it.
+            await self.streams.dlq_outgoing(fields, f"stale: queued {int(age)} s ago, limit {max_age} s")
+            await self.streams.ack_outgoing(entry_id)
+            metrics.send_total.labels(result="stale").inc()
+            return
         to_email = fields.get("to_person_email", "")
         to_room = fields.get("to_room_id", "")
         markdown = fields.get("markdown", "")

@@ -154,8 +154,12 @@ class Poller:
         rows = await self._load_live(internal_name)
         metrics.active_tables.set(len(rows))
 
+        # One metadata call per WORKBOOK per cycle, shared by the tables in it
+        # (several tables often live in one file): each table still compares
+        # its own last_seen_etag and gets its own sync event.
+        per_file: dict[str, Any] = {}
         for row in rows:
-            entry_result = await self._poll_one(row)
+            entry_result = await self._poll_one(row, per_file)
             report.tables_polled += 1
             report.per_table.append(entry_result)
             if entry_result["result"] == "change":
@@ -200,11 +204,24 @@ class Poller:
                 for r in res.all()
             ]
 
-    async def _poll_one(self, row: RegistryRow) -> dict:
+    async def _metadata(self, file_id: str, request_id: str, per_file: dict[str, Any]) -> Any:
+        if file_id not in per_file:
+            try:
+                per_file[file_id] = await self.sp.get_metadata(file_id, request_id=request_id)
+            except (Throttled, NotFound, Upstream) as e:
+                per_file[file_id] = e  # the other tables in this file get the same answer
+        got = per_file[file_id]
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    async def _poll_one(self, row: RegistryRow, per_file: dict[str, Any] | None = None) -> dict:
         request_id = str(ULID())
         resource = f"table:{row.internal_name}"
         try:
-            meta = await self.sp.get_metadata(row.sharepoint_file_id, request_id=request_id)
+            meta = await self._metadata(
+                row.sharepoint_file_id, request_id, per_file if per_file is not None else {}
+            )
         except Throttled as e:
             metrics.polls_total.labels(result="throttled").inc()
             await self.audit.write(

@@ -23,7 +23,7 @@ import structlog
 
 from .client import GraphClient
 from .config import Settings
-from .errors import InputError, NotFound
+from .errors import InputError, NotFound, Upstream
 from .schemas import (
     AddColumnRequest,
     AddColumnResponse,
@@ -34,6 +34,9 @@ from .schemas import (
     UpdateRowRequest,
     WriteRowResponse,
 )
+
+from .formula_guard import for_workbook_api
+from .formula_guard import row_still_waiting as _row_still_waiting
 
 log = structlog.get_logger(__name__)
 
@@ -140,6 +143,13 @@ class WriteOps:
             return await self._append_row_range(file_id, req, request_id)
 
         table, headers = kind.table_name, kind.headers or []
+        if req.pk_column in headers and req.row.get(req.pk_column) not in (None, ""):
+            existing = await self._find_row_index(
+                file_id, table, headers, req.pk_column, req.row[req.pk_column], request_id
+            )
+            if existing is not None:
+                log.info("append_skipped_already_present", table=table, row_number=existing)
+                return AppendRowResponse(ok=True, row_number=existing, already_present=True)
         values = [[self._coerce(req.row.get(h, "")) for h in headers]]
 
         path = self._wb_path(file_id) + f"/tables/{table}/rows/add"
@@ -164,6 +174,13 @@ class WriteOps:
         headers, row0, col0, data_rows = await self._used_range(
             file_id, req.sheet, request_id
         )
+        if req.pk_column in headers and req.row.get(req.pk_column) not in (None, ""):
+            existing = self._find_data_row(
+                data_rows, headers.index(req.pk_column), req.row[req.pk_column]
+            )
+            if existing is not None:
+                log.info("append_skipped_already_present", sheet=req.sheet, row_number=existing)
+                return AppendRowResponse(ok=True, row_number=existing, already_present=True)
         row_values = [self._coerce(req.row.get(h, "")) for h in headers]
 
         # First empty worksheet row after the last data row (1-based Excel row).
@@ -219,7 +236,10 @@ class WriteOps:
         current = resp.json().get("values") or [[""] * len(headers)]
         if not current:
             raise NotFound("row body unexpectedly empty")
-        new_row = list(current[0])
+        # The whole row is written back: every text cell goes through the
+        # guard, not just the changed ones, or untouched text such as
+        # "=HYPERLINK(...)" would be re-sent raw and become a live formula.
+        new_row = [self._coerce(v) for v in current[0]]
         for col, val in req.changes.items():
             new_row[headers.index(col)] = self._coerce(val)
 
@@ -254,9 +274,9 @@ class WriteOps:
             )
 
         # Pad the source row to the header width before mutating.
-        new_row: list[object] = list(data_rows[j]) + [""] * (
+        new_row: list[object] = [self._coerce(v) for v in data_rows[j]] + [""] * (
             len(headers) - len(data_rows[j])
-        )
+        )  # every cell guarded: the whole row is written back
         for col, val in req.changes.items():
             new_row[headers.index(col)] = self._coerce(val)
 
@@ -448,7 +468,7 @@ class WriteOps:
         cell is addressed at the worksheet layer, which works for both range-
         and table-backed sheets.
         """
-        headers, row0, col0, _ = await self._used_range(
+        headers, row0, col0, data_rows = await self._used_range(
             file_id, req.sheet, request_id
         )
         if req.column_header not in headers:
@@ -457,6 +477,11 @@ class WriteOps:
                 f"{req.sheet!r} (headers: {headers})"
             )
         idx = headers.index(req.column_header)
+        if req.require_empty:
+            j = req.row_number - row0 - 2  # 0-based among data rows (header at row0 + 1)
+            row = data_rows[j] if 0 <= j < len(data_rows) else []
+            if not _row_still_waiting(row, idx):
+                raise Upstream(409, f"row {req.row_number} changed since download")
         addr = f"{self._col_letter(col0 + idx)}{req.row_number}"
         resp = await self.client.request(
             "PATCH",
@@ -540,9 +565,11 @@ class WriteOps:
         # Excel cells accept str/number/bool. Everything else → str.
         if value is None:
             return ""
-        if isinstance(value, (str, int, float, bool)):
+        if isinstance(value, str):
+            return for_workbook_api(value)  # text stays text, never a formula
+        if isinstance(value, (int, float, bool)):
             return value
-        return str(value)
+        return for_workbook_api(str(value))
 
     # ---------- lock-safe _Lists refresh (workbook API, co-authoring) ----------
 

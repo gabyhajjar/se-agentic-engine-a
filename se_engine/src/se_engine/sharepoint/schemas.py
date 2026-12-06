@@ -25,6 +25,9 @@ class FilesResponse(BaseModel):
 class AppendRowRequest(BaseModel):
     sheet: str = "Sheet1"
     row: dict[str, Any]
+    # When set, the append is skipped if a row with this key is already in the
+    # sheet: a retried writeback (at-least-once) must not add the row twice.
+    pk_column: str | None = None
 
 
 class UpdateRowRequest(BaseModel):
@@ -45,6 +48,9 @@ class SetCellRequest(BaseModel):
     row_number: int
     column_header: str
     value: Any
+    # Refuse (409) unless the cell is still empty in a non-empty row: the row
+    # number comes from an earlier download, and rows may have moved since.
+    require_empty: bool = False
 
 
 class DeleteRowRequest(BaseModel):
@@ -57,6 +63,7 @@ class AppendRowResponse(BaseModel):
     ok: bool = True
     row_number: int | None = None
     etag: str | None = None
+    already_present: bool = False
 
 
 class WriteRowResponse(BaseModel):

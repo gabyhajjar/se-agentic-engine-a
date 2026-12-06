@@ -31,7 +31,7 @@ from se_engine.secure_query import (
 from se_engine.secure_query.schemas import ALLOWED_OPS
 from se_engine.secure_query.validators import coerce_value, validate_column
 from se_engine.tokens import make_token
-from .registry import ActionContext, ActionMeta, register_action
+from .registry import ActionContext, ActionMeta, PermissionDenied, register_action
 
 log = structlog.get_logger(__name__)
 
@@ -224,6 +224,28 @@ def _validate_block(block_idx: int, block: DashboardBlock, ctx: ActionContext) -
         raise InputError(f"block {block_idx}: unknown type {block.type!r}")
 
 
+def _tables_read(input: CreateDashboardInput) -> list[str]:
+    """Every table the dashboard serves rows from (blocks and params)."""
+    tables = {p.table for p in input.params}
+    for row in input.rows:
+        for block in row.blocks:
+            for name in ("chart_spec", "vega_spec", "metric_spec", "table_spec"):
+                query = getattr(getattr(block, name, None), "query", None)
+                if query is not None:
+                    tables.add(query.table)
+    return sorted(tables)
+
+
+async def _require_read(ctx: ActionContext, tables: list[str]) -> None:
+    """The creator must be able to read every table the dashboard shows: the
+    dashboard hands those rows, and full rows on drill-through, to its viewers.
+    Without this, dashboard:create alone was enough to publish any table."""
+    for table in tables:
+        resource = f"table:{table}:read"
+        if not await ctx.authz.allows(ctx.actor_email, "read", resource):
+            raise PermissionDenied("create_dashboard", resource)
+
+
 def _validate_param(idx: int, param: DashboardParam, ctx: ActionContext) -> None:
     """Validate a declared param's identifiers AT CREATE — exactly like an
     embedded query. Unknown table/column/op is rejected before the spec is
@@ -301,6 +323,8 @@ async def create_dashboard_handler(
     # Validate declared params' identifiers + op at create time.
     for p_idx, param in enumerate(input.params):
         _validate_param(p_idx, param, ctx)
+
+    await _require_read(ctx, _tables_read(input))
 
     settings = _settings()
     if not settings.DASHBOARD_URL_SECRET:

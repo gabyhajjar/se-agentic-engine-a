@@ -26,6 +26,12 @@ class Settings(BaseSettings):
 
     WRITEBACK_CONCURRENCY: int = 2
     WRITEBACK_MAX_ATTEMPTS: int = 5
+    # An entry read but not ACKed for this long is taken over (XAUTOCLAIM) and
+    # retried: a SharePoint error left it pending, or the pod that read it is
+    # gone. Must exceed the slowest successful write (file mode: download,
+    # edit, upload, with 412/423 retries), or a busy write gets taken twice.
+    WRITEBACK_CLAIM_IDLE_MS: int = 600_000
+    WRITEBACK_CLAIM_INTERVAL_SECONDS: float = 60.0
     # Minimum defer-delay applied on top of Retry-After.
     MIN_DEFER_SECONDS: int = 30
     DELAYED_SWEEP_INTERVAL_SECONDS: int = 5

@@ -111,6 +111,17 @@ class SessionStore:
         session.last_seen = datetime.now(timezone.utc).isoformat()
         key = self._key(session.webex_thread_id)
         await self.redis.hset(key, mapping=session.to_redis_hash())
+        # HSET only writes the fields that have a value: a field cleared on the
+        # object (circuit_session_id after a reset, active_prompt) must be
+        # removed, or the next load brings the old value back.
+        cleared = [
+            name for name, value in (
+                ("circuit_session_id", session.circuit_session_id),
+                ("active_prompt", session.active_prompt),
+            ) if not value
+        ]
+        if cleared:
+            await self.redis.hdel(key, *cleared)
         await self.redis.expire(key, self.settings.SESSION_TTL_HOURS * 3600)
 
     async def set_circuit_session_id(self, session: Session, circuit_session_id: str) -> None:
